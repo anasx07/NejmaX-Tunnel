@@ -66,7 +66,7 @@ export const ConfigsTab: React.FC = () => {
                 security: 'tls',
                 transport: 'ws',
                 path: '/vless',
-                sni: 'vpn.anynejma.cfd',
+                sni: 'vpn.example.com',
                 operatorTag: 'IAM',
               })
             }

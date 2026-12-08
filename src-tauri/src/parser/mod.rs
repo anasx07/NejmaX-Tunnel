@@ -110,16 +110,16 @@ mod tests {
 
     #[test]
     fn test_vless_reality_parsing() {
-        let uri = "vless://b831381d-6324-4d53-ad4f-8cda48b30811@129.151.239.97:443?type=tcp&security=reality&pbk=n6P7Y-RQdGSi43GwxnuFTO8kASTmgqCAlEF6JmCWNH4&sid=1a2b3c4d&fp=chrome&sni=instagram.com#Orange6-Reality";
+        let uri = "vless://00000000-0000-0000-0000-000000000001@203.0.113.10:443?type=tcp&security=reality&pbk=EXAMPLE_REALITY_PUBLIC_KEY_1234567890&sid=1a2b3c4d&fp=chrome&sni=instagram.com#Orange6-Reality";
         let config = parse_config(uri).expect("Should parse VLESS Reality URI");
         assert_eq!(config.protocol, Protocol::Vless);
-        assert_eq!(config.server, "129.151.239.97");
+        assert_eq!(config.server, "203.0.113.10");
         assert_eq!(config.port, 443);
         assert_eq!(config.security, SecurityType::Reality);
         assert_eq!(config.sni.as_deref(), Some("instagram.com"));
         assert_eq!(
             config.reality_public_key.as_deref(),
-            Some("n6P7Y-RQdGSi43GwxnuFTO8kASTmgqCAlEF6JmCWNH4")
+            Some("EXAMPLE_REALITY_PUBLIC_KEY_1234567890")
         );
         assert_eq!(config.reality_short_id.as_deref(), Some("1a2b3c4d"));
         assert_eq!(config.fingerprint.as_deref(), Some("chrome"));
@@ -128,14 +128,14 @@ mod tests {
 
     #[test]
     fn test_vless_ws_tls_parsing() {
-        let uri = "vless://4309b626-dca7-4aa7-90c7-2c5ff2fe3cf8@anynejma.cfd:443?type=ws&security=tls&path=%2Fmorocco-vip&sni=anynejma.cfd&host=anynejma.cfd#Nejma-WS";
+        let uri = "vless://00000000-0000-0000-0000-000000000002@vpn.example.com:443?type=ws&security=tls&path=%2Fvless&sni=vpn.example.com&host=vpn.example.com#Nejma-WS";
         let config = parse_config(uri).expect("Should parse VLESS WS TLS");
         assert_eq!(config.protocol, Protocol::Vless);
         assert_eq!(config.transport, TransportType::Ws);
         assert_eq!(config.security, SecurityType::Tls);
-        assert_eq!(config.path.as_deref(), Some("/morocco-vip"));
-        assert_eq!(config.sni.as_deref(), Some("anynejma.cfd"));
-        assert_eq!(config.host.as_deref(), Some("anynejma.cfd"));
+        assert_eq!(config.path.as_deref(), Some("/vless"));
+        assert_eq!(config.sni.as_deref(), Some("vpn.example.com"));
+        assert_eq!(config.host.as_deref(), Some("vpn.example.com"));
     }
 
     #[test]
@@ -189,13 +189,13 @@ MTU = 1400
 
 [Peer]
 PublicKey = n6P7Y+RQdGSi43GwxnuFTO8kASTmgqCAlEF6JmCWNH4=
-Endpoint = 129.151.239.97:1194
+Endpoint = 203.0.113.10:1194
 AllowedIPs = 0.0.0.0/0, ::/0
 PersistentKeepalive = 25
 "#;
         let config = parse_config(conf).expect("Should parse WireGuard .conf");
         assert_eq!(config.protocol, Protocol::Wireguard);
-        assert_eq!(config.server, "129.151.239.97");
+        assert_eq!(config.server, "203.0.113.10");
         assert_eq!(config.port, 1194);
         assert_eq!(
             config.wg_private_key.as_deref(),
@@ -214,7 +214,7 @@ PersistentKeepalive = 25
         let json_data = r#"{
   "server": {
     "name": "Oracle VPS Orange6",
-    "host": "129.151.239.97",
+    "host": "203.0.113.10",
     "port": 1194,
     "public_key": "n6P7Y+RQdGSi43GwxnuFTO8kASTmgqCAlEF6JmCWNH4="
   },
@@ -237,7 +237,7 @@ PersistentKeepalive = 25
         let uri = format!("falcontunnel://import/{}", b64);
         let config = parse_config(&uri).expect("Should parse Falcon Tunnel URI");
         assert_eq!(config.protocol, Protocol::FalconTunnel);
-        assert_eq!(config.server, "129.151.239.97");
+        assert_eq!(config.server, "203.0.113.10");
         assert_eq!(config.port, 1194);
         assert_eq!(config.decoy_domain.as_deref(), Some("bing.com"));
         assert_eq!(config.wg_mtu, Some(1400));
@@ -245,7 +245,7 @@ PersistentKeepalive = 25
 
     #[test]
     fn test_sing_box_conversion() {
-        let uri = "vless://b831381d-6324-4d53-ad4f-8cda48b30811@129.151.239.97:443?type=tcp&security=reality&pbk=n6P7Y-RQdGSi43GwxnuFTO8kASTmgqCAlEF6JmCWNH4&sid=1a2b3c4d&fp=chrome&sni=instagram.com#Orange6";
+        let uri = "vless://00000000-0000-0000-0000-000000000001@203.0.113.10:443?type=tcp&security=reality&pbk=EXAMPLE_REALITY_PUBLIC_KEY_1234567890&sid=1a2b3c4d&fp=chrome&sni=instagram.com#Orange6";
         let config = parse_config(uri).unwrap();
         let sb_json = to_sing_box_config(&config, true, 2080);
 
@@ -258,42 +258,8 @@ PersistentKeepalive = 25
     }
 
     #[test]
-    fn test_real_dark_input() {
-        let path = r"C:\Users\anasr\.gemini\antigravity\brain\ff6b5c6f-cde3-4393-a4a5-aa9830163776\scratch\dark_input.txt";
-        if let Ok(content) = std::fs::read_to_string(path) {
-            let res = parse_config(&content);
-            assert!(res.is_ok(), "Real dark_input.txt should parse successfully: {:?}", res.err());
-            let config = res.unwrap();
-            println!("Parsed dark_input: protocol={:?}, server={}, port={}", config.protocol, config.server, config.port);
-        }
-    }
-
-    #[test]
-    fn test_real_wireguard_conf() {
-        let path = r"d:\DEV\Internet\Npv Tunnel\Orange6_Wireguard.conf";
-        if let Ok(content) = std::fs::read_to_string(path) {
-            let res = parse_config(&content);
-            assert!(res.is_ok(), "Orange6_Wireguard.conf should parse: {:?}", res.err());
-            let config = res.unwrap();
-            assert_eq!(config.protocol, Protocol::Wireguard);
-            assert_eq!(config.server, "129.151.239.97");
-            assert_eq!(config.port, 1194);
-        }
-    }
-
-    #[test]
-    fn test_real_hc_files() {
-        let path = r"c:\Users\anasr\Downloads\Telegram Desktop\inwiorangeiam.hc";
-        if let Ok(bytes) = std::fs::read(path) {
-            let res = parse_http_custom(&bytes);
-            println!("Parse inwiorangeiam.hc result: {:?}", res.as_ref().map(|c| (&c.protocol, &c.server, c.port, &c.payload)));
-            assert!(res.is_ok(), "inwiorangeiam.hc should parse: {:?}", res.err());
-        }
-    }
-
-    #[test]
     fn test_xray_conversion() {
-        let uri = "vless://b831381d-6324-4d53-ad4f-8cda48b30811@129.151.239.97:443?type=tcp&security=reality&pbk=n6P7Y-RQdGSi43GwxnuFTO8kASTmgqCAlEF6JmCWNH4&sid=1a2b3c4d&fp=chrome&sni=instagram.com#Orange6";
+        let uri = "vless://00000000-0000-0000-0000-000000000001@203.0.113.10:443?type=tcp&security=reality&pbk=EXAMPLE_REALITY_PUBLIC_KEY_1234567890&sid=1a2b3c4d&fp=chrome&sni=instagram.com#Orange6";
         let config = parse_config(uri).unwrap();
         let xray_json = to_xray_config(&config, 10808, 10809);
 

@@ -16,7 +16,7 @@ const PAYLOAD_PRESETS = [
     proxyHost: '',
     proxyPort: 8080,
     payload:
-      'CONNECT [host_port] [protocol][crlf]Host: vpn.anynejma.cfd[crlf]X-Online-Host: vpn.anynejma.cfd[crlf]X-Forward-Host: vpn.anynejma.cfd[crlf]Connection: Keep-Alive[crlf]User-Agent: [ua][crlf][crlf]',
+      'CONNECT [host_port] [protocol][crlf]Host: vpn.example.com[crlf]X-Online-Host: vpn.example.com[crlf]X-Forward-Host: vpn.example.com[crlf]Connection: Keep-Alive[crlf]User-Agent: [ua][crlf][crlf]',
   },
   {
     name: 'Inwi *6 TikTok Split WS',
@@ -141,7 +141,7 @@ export const InjectorTab: React.FC = () => {
 
   // Preview how placeholders would expand
   const generatePreview = () => {
-    const host = activeProfile?.sni || activeProfile?.server || 'vpn.anynejma.cfd';
+    const host = activeProfile?.sni || activeProfile?.server || 'vpn.example.com';
     const port = activeProfile?.port || 443;
     return payloadText
       .replace(/\[host_port\]/g, `${host}:${port}`)

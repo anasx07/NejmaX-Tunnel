@@ -46,7 +46,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
         handleChange('sni', 'www.instagram.com');
         break;
       case 'iam_sni':
-        handleChange('sni', 'vpn.anynejma.cfd');
+        handleChange('sni', 'vpn.example.com');
         break;
       case 'google_clean_ip':
         handleChange('server', '216.239.38.126');
@@ -215,7 +215,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
                 type="text"
                 value={formData.sni || ''}
                 onChange={(e) => handleChange('sni', e.target.value)}
-                placeholder="e.g. www.instagram.com, vpn.anynejma.cfd"
+                placeholder="e.g. www.instagram.com, vpn.example.com"
                 className="w-full bg-[#09090B] border border-zinc-800/90 rounded-xl px-3 py-2 text-zinc-100 font-mono placeholder-slate-600 focus:outline-none focus:border-cyan-500"
               />
             </div>
@@ -294,7 +294,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
                     type="text"
                     value={formData.pbk || ''}
                     onChange={(e) => handleChange('pbk', e.target.value)}
-                    placeholder="e.g. -BqXIbeaxIxqtSSjZEMixQRvQvGuRiymSGbRpksWPyc"
+                    placeholder="e.g. EXAMPLE_REALITY_PUBLIC_KEY"
                     className="w-full bg-[#09090B] border border-zinc-800/90 rounded-lg px-2.5 py-1.5 text-zinc-200 font-mono text-xs focus:outline-none focus:border-purple-500"
                   />
                 </div>

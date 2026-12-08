@@ -51,7 +51,7 @@ const PRESETS = [
     name: 'Orange Morocco Star 6 SNIs & Hosts',
     operator: 'Orange',
     targets: [
-      'vpn.anynejma.cfd',
+      'vpn.example.com',
       'live.vodafone.com',
       'orange.ma',
       'pass.orange.ma',
@@ -261,7 +261,7 @@ export const ScannerTab: React.FC = () => {
               value={customTargets}
               onChange={(e) => setCustomTargets(e.target.value)}
               className="w-full bg-[#09090B] border border-zinc-800/90/80 rounded-xl p-3 text-xs font-mono text-zinc-200 placeholder-slate-600 focus:outline-none focus:border-zinc-600"
-              placeholder="e.g. 104.18.23.45&#10;vpn.anynejma.cfd"
+              placeholder="e.g. 104.18.23.45&#10;vpn.example.com"
             />
           </div>
 

@@ -94,7 +94,7 @@ impl ProfileManager {
         }
     }
 
-    /// Built-in battle-tested Morocco *6 & Cloudflare presets
+    /// Built-in Morocco *6 & Cloudflare template presets (replace UUID/domain with your own)
     pub fn default_presets(&self) -> Vec<Profile> {
         vec![
             Profile {
@@ -103,11 +103,11 @@ impl ProfileManager {
                 protocol: "vless".to_string(),
                 server: "104.18.37.127".to_string(),
                 port: 443,
-                uuid: "6255a022-6fa3-4f66-96a3-f03d78052e03".to_string(),
+                uuid: "00000000-0000-0000-0000-000000000000".to_string(),
                 security: "tls".to_string(),
-                sni: Some("vpn.anynejma.cfd".to_string()),
+                sni: Some("vpn.example.com".to_string()),
                 path: Some("/vless".to_string()),
-                host_header: Some("vpn.anynejma.cfd".to_string()),
+                host_header: Some("vpn.example.com".to_string()),
                 pbk: None,
                 sid: None,
                 fp: Some("chrome".to_string()),
@@ -118,17 +118,17 @@ impl ProfileManager {
             },
             Profile {
                 id: "orange-reality-443".to_string(),
-                name: "🍊 Orange *6 Reality (129.151.239.97:443)".to_string(),
+                name: "🍊 Orange *6 Reality (203.0.113.10:443)".to_string(),
                 protocol: "vless".to_string(),
-                server: "129.151.239.97".to_string(),
+                server: "203.0.113.10".to_string(),
                 port: 443,
-                uuid: "6255a022-6fa3-4f66-96a3-f03d78052e03".to_string(),
+                uuid: "00000000-0000-0000-0000-000000000000".to_string(),
                 security: "reality".to_string(),
                 sni: Some("www.instagram.com".to_string()),
                 path: None,
                 host_header: None,
-                pbk: Some("-BqXIbeaxIxqtSSjZEMixQRvQvGuRiymSGbRpksWPyc".to_string()),
-                sid: Some("5f8a9b2c".to_string()),
+                pbk: Some("EXAMPLE_REALITY_PUBLIC_KEY".to_string()),
+                sid: Some("1a2b3c4d".to_string()),
                 fp: Some("chrome".to_string()),
                 raw_payload: None,
                 mode: "proxy".to_string(),
@@ -137,15 +137,15 @@ impl ProfileManager {
             },
             Profile {
                 id: "cf-domain-vless".to_string(),
-                name: "☁️ Cloudflare CDN (vpn.anynejma.cfd:443)".to_string(),
+                name: "☁️ Cloudflare CDN (vpn.example.com:443)".to_string(),
                 protocol: "vless".to_string(),
-                server: "vpn.anynejma.cfd".to_string(),
+                server: "vpn.example.com".to_string(),
                 port: 443,
-                uuid: "6255a022-6fa3-4f66-96a3-f03d78052e03".to_string(),
+                uuid: "00000000-0000-0000-0000-000000000000".to_string(),
                 security: "tls".to_string(),
-                sni: Some("vpn.anynejma.cfd".to_string()),
+                sni: Some("vpn.example.com".to_string()),
                 path: Some("/vless".to_string()),
-                host_header: Some("vpn.anynejma.cfd".to_string()),
+                host_header: Some("vpn.example.com".to_string()),
                 pbk: None,
                 sid: None,
                 fp: Some("chrome".to_string()),
@@ -156,11 +156,11 @@ impl ProfileManager {
             },
             Profile {
                 id: "oracle-vps-port80".to_string(),
-                name: "⚡ Oracle VPS Port 80 (SSH-WS HTTP)".to_string(),
+                name: "⚡ VPS Port 80 (SSH-WS HTTP)".to_string(),
                 protocol: "vless".to_string(),
-                server: "129.151.239.97".to_string(),
+                server: "203.0.113.10".to_string(),
                 port: 80,
-                uuid: "6255a022-6fa3-4f66-96a3-f03d78052e03".to_string(),
+                uuid: "00000000-0000-0000-0000-000000000000".to_string(),
                 security: "none".to_string(),
                 sni: None,
                 path: Some("/vless".to_string()),

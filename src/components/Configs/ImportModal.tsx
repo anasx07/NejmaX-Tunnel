@@ -156,7 +156,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({ isOpen, onClose }) => 
             type="button"
             onClick={() =>
               setInputText(
-                'vless://b8f419c8-04ea-4c57-897b-89da595fbbe4@104.18.23.45:443?encryption=none&security=tls&sni=vpn.anynejma.cfd&type=ws&path=%2F#Orange%20Cloudflare%20Star6'
+                'vless://00000000-0000-0000-0000-000000000000@104.18.23.45:443?encryption=none&security=tls&sni=vpn.example.com&type=ws&path=%2F#Orange%20Cloudflare%20Star6'
               )
             }
             className="text-[10px] px-2 py-0.5 rounded bg-zinc-900 hover:bg-slate-750 text-cyan-300 border border-zinc-800/90"
