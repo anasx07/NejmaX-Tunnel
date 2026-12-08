@@ -1,0 +1,3 @@
+@echo off
+title NejmaX - Elevating to Admin...
+powershell -NoProfile -Command "Start-Process cmd.exe -ArgumentList '/k cd /d ""%~dp0"" && set PATH=C:\Users\anasr\.cargo\bin;%%PATH%% && npm run tauri dev' -Verb RunAs"

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <rect width="256" height="256" rx="56" fill="#09090B"/>
+  <rect x="6" y="6" width="244" height="244" rx="50" fill="none" stroke="#27272A" stroke-width="4"/>
+  <!-- Crisp X bars -->
+  <path d="M68 68 L188 188 M188 68 L68 188" stroke="#52525B" stroke-width="18" stroke-linecap="round"/>
+  <!-- Sharp 4-point Nejma star -->
+  <path d="M128 38 L146 110 L218 128 L146 146 L128 218 L110 146 L38 128 L110 110 Z" fill="#F4F4F5"/>
+  <!-- Emerald core dot -->
+  <circle cx="128" cy="128" r="10" fill="#10B981"/>
+</svg>

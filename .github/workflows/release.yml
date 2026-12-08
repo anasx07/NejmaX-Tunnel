@@ -1,0 +1,61 @@
+name: Release Windows Installer
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: windows-latest
+    steps:
+      - name: Configure SHA-256 Git object format
+        run: git config --global init.defaultObjectFormat sha256
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Download official Wintun 0.14.1 DLL (amd64)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "src-tauri\bin" | Out-Null
+          Invoke-WebRequest -Uri "https://www.wintun.net/builds/wintun-0.14.1.zip" -OutFile "wintun.zip"
+          Expand-Archive -Path "wintun.zip" -DestinationPath "wintun_tmp" -Force
+          Copy-Item "wintun_tmp\wintun\bin\amd64\wintun.dll" "src-tauri\bin\wintun.dll" -Force
+          Remove-Item "wintun.zip", "wintun_tmp" -Recurse -Force
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build nejmax-core & nejmax-service (Release)
+        shell: pwsh
+        run: |
+          cargo build --manifest-path src-tauri\Cargo.toml --release --bin nejmax-core --bin nejmax-service
+          Copy-Item "src-tauri\target\release\nejmax-core.exe" "src-tauri\bin\nejmax-core.exe" -Force
+          Copy-Item "src-tauri\target\release\nejmax-service.exe" "src-tauri\bin\nejmax-service.exe" -Force
+
+      - name: Build Tauri NSIS Installer
+        run: npm run tauri build
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: src-tauri/target/release/bundle/nsis/*-setup.exe
