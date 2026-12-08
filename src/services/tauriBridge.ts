@@ -409,4 +409,17 @@ export class TauriBridge {
     }
     return enabled;
   }
+
+  static async downloadUpdate(url: string, version: string): Promise<string> {
+    if (isTauri()) {
+      return await invoke<string>('download_update', { url, version });
+    }
+    throw new Error('Not running in Tauri');
+  }
+
+  static async installUpdateAndRestart(installerPath: string): Promise<void> {
+    if (isTauri()) {
+      return await invoke<void>('install_update_and_restart', { installerPath });
+    }
+  }
 }

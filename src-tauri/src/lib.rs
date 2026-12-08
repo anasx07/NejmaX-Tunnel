@@ -96,6 +96,8 @@ pub fn run() {
             commands::get_exit_ip,
             commands::sync_subscription,
             commands::check_for_updates,
+            commands::download_update,
+            commands::install_update_and_restart,
             commands::get_auto_start,
             commands::set_auto_start,
             commands::test_ping,

@@ -178,6 +178,48 @@ pub async fn set_auto_start(enabled: bool) -> Result<bool, String> {
 }
 
 #[tauri::command]
+pub async fn download_update(url: String, version: String) -> Result<String, String> {
+    let client = reqwest::Client::builder()
+        .user_agent("NejmaX-Desktop")
+        .timeout(std::time::Duration::from_secs(120))
+        .build()
+        .map_err(|e| format!("HTTP client error: {}", e))?;
+
+    let resp = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to download update: {}", e))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("Download failed with HTTP {}", resp.status()));
+    }
+
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("Failed to read update bytes: {}", e))?;
+
+    let safe_ver: String = version.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.').collect();
+    let dest = std::env::temp_dir().join(format!("NejmaX_Update_{}.exe", safe_ver));
+    std::fs::write(&dest, &bytes).map_err(|e| format!("Failed to save update installer: {}", e))?;
+
+    Ok(dest.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub async fn install_update_and_restart(
+    app: AppHandle,
+    installer_path: String,
+) -> Result<(), String> {
+    std::process::Command::new(&installer_path)
+        .spawn()
+        .map_err(|e| format!("Failed to launch updater: {}", e))?;
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn check_for_updates(repo: String) -> Result<Value, String> {
     let current = env!("CARGO_PKG_VERSION").to_string();
     let url = format!("https://api.github.com/repos/{}/releases/latest", repo.trim());

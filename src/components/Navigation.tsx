@@ -12,6 +12,7 @@ import {
   ServerCog,
   CheckCircle2,
   Power,
+  Download,
 } from 'lucide-react';
 
 export const Navigation: React.FC = () => {
@@ -28,8 +29,51 @@ export const Navigation: React.FC = () => {
   const [serviceActive, setServiceActive] = useState(false);
   const [installingService, setInstallingService] = useState(false);
   const [autoStart, setAutoStart] = useState(false);
-  const [updateInfo, setUpdateInfo] = useState<{ latest: string; url: string } | null>(null);
+  const [autoUpdate, setAutoUpdate] = useState<boolean>(() => {
+    const saved = localStorage.getItem('nejmax_auto_update');
+    return saved !== null ? saved === 'true' : true;
+  });
+  const [readyUpdate, setReadyUpdate] = useState<{ version: string; path: string } | null>(null);
+  const [downloadingUpdate, setDownloadingUpdate] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+
+  const handleToggleAutoUpdate = () => {
+    const next = !autoUpdate;
+    setAutoUpdate(next);
+    localStorage.setItem('nejmax_auto_update', String(next));
+    addLog(`Auto-Update ${next ? 'ENABLED' : 'DISABLED'}`, 'info');
+  };
+
+  const runUpdateCheck = async (silent = false) => {
+    if (checkingUpdate || downloadingUpdate) return;
+    setCheckingUpdate(true);
+    try {
+      const res = await TauriBridge.checkForUpdates();
+      if (res?.has_update && res.download_url) {
+        addLog(`Update v${res.latest_version} found — downloading in background...`, 'info');
+        setDownloadingUpdate(true);
+        const installerPath = await TauriBridge.downloadUpdate(res.download_url, res.latest_version);
+        setReadyUpdate({ version: res.latest_version, path: installerPath });
+        addLog(`Update v${res.latest_version} downloaded and ready to install.`, 'info');
+      } else if (!silent) {
+        addLog('NejmaX Tunnel is up to date (v0.1.0).', 'info');
+      }
+    } catch (err: any) {
+      if (!silent) addLog(`Update check failed: ${err?.message || err}`, 'warn');
+    } finally {
+      setCheckingUpdate(false);
+      setDownloadingUpdate(false);
+    }
+  };
+
+  const handleRestartToUpdate = async () => {
+    if (!readyUpdate) return;
+    try {
+      await TauriBridge.installUpdateAndRestart(readyUpdate.path);
+    } catch (err: any) {
+      addLog(`Failed to launch installer: ${err?.message || err}`, 'error');
+    }
+  };
 
   const handleToggleAutoStart = async () => {
     try {
@@ -41,24 +85,18 @@ export const Navigation: React.FC = () => {
     }
   };
 
-  const handleCheckUpdate = async () => {
-    setCheckingUpdate(true);
-    try {
-      const res = await TauriBridge.checkForUpdates();
-      if (res?.has_update) {
-        setUpdateInfo({ latest: res.latest_version, url: res.download_url });
-        addLog(`Update available: NejmaX v${res.latest_version}`, 'info');
-      } else {
-        addLog('NejmaX is up to date (v0.1.0).', 'info');
-      }
-    } finally {
-      setCheckingUpdate(false);
-    }
-  };
-
   useEffect(() => {
     TauriBridge.isServiceRunning().then(setServiceActive).catch(() => {});
     TauriBridge.getAutoStart().then(setAutoStart).catch(() => {});
+  }, []);
+
+  // Silent background update check on startup if Auto-Update is enabled
+  useEffect(() => {
+    if (!autoUpdate) return;
+    const timer = window.setTimeout(() => {
+      runUpdateCheck(true);
+    }, 3000);
+    return () => window.clearTimeout(timer);
   }, []);
 
   const handleInstallService = async () => {
@@ -154,6 +192,48 @@ export const Navigation: React.FC = () => {
 
       {/* Bottom: System Controls */}
       <div className="flex flex-col gap-2 pt-3 border-t border-zinc-800/80">
+        {/* Ready-to-Install Update Banner */}
+        {readyUpdate && (
+          <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 flex flex-col gap-2">
+            <div className="text-[11px] font-medium text-emerald-300">
+              Update v{readyUpdate.version} ready
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={handleRestartToUpdate}
+                className="flex-1 py-1 px-2 rounded bg-zinc-100 hover:bg-white text-zinc-950 text-[11px] font-medium transition-colors cursor-pointer"
+              >
+                Restart & Update
+              </button>
+              <button
+                onClick={() => setReadyUpdate(null)}
+                className="py-1 px-2 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-400 text-[11px] transition-colors cursor-pointer"
+              >
+                Later
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Auto-Update Toggle */}
+        <button
+          onClick={handleToggleAutoUpdate}
+          title="Automatically check & download updates in the background on startup"
+          className={`flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+            autoUpdate
+              ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
+              : 'bg-zinc-900/60 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            <Download className={`w-3.5 h-3.5 ${autoUpdate ? 'text-emerald-400' : 'text-zinc-500'}`} />
+            <span>Auto-Update</span>
+          </span>
+          <span className="text-[10px] font-mono uppercase">
+            {autoUpdate ? 'ON' : 'OFF'}
+          </span>
+        </button>
+
         {/* Auto-Start with Windows (Minimized to Tray) */}
         <button
           onClick={handleToggleAutoStart}
@@ -217,24 +297,13 @@ export const Navigation: React.FC = () => {
 
         <div className="flex items-center justify-between px-2 pt-1 text-[11px] text-zinc-600 font-mono">
           <span>v0.1.0</span>
-          {updateInfo ? (
-            <a
-              href={updateInfo.url}
-              target="_blank"
-              rel="noreferrer"
-              className="text-emerald-400 hover:text-emerald-300 underline"
-            >
-              Update v{updateInfo.latest}
-            </a>
-          ) : (
-            <button
-              onClick={handleCheckUpdate}
-              disabled={checkingUpdate}
-              className="text-zinc-500 hover:text-zinc-300 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              {checkingUpdate ? 'Checking...' : 'Check update'}
-            </button>
-          )}
+          <button
+            onClick={() => runUpdateCheck(false)}
+            disabled={checkingUpdate || downloadingUpdate}
+            className="text-zinc-500 hover:text-zinc-300 transition-colors cursor-pointer disabled:opacity-50"
+          >
+            {downloadingUpdate ? 'Downloading...' : checkingUpdate ? 'Checking...' : 'Check update'}
+          </button>
         </div>
       </div>
     </aside>
