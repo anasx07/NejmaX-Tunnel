@@ -1,0 +1,3 @@
+@echo off
+title Launching NejmaX (Standalone Release)...
+powershell -NoProfile -Command "Start-Process '%~dp0src-tauri\target\release\pc_tunnel_app.exe' -Verb RunAs"
