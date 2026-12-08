@@ -1,0 +1,997 @@
+//! NejmaX Core — Lightweight Pure-Rust VLESS-WS-TLS Engine for Morocco *6
+//! Supports:
+//!   - HTTP Proxy (127.0.0.1:10809)
+//!   - SOCKS5 Proxy (127.0.0.1:10808)
+//!   - Full PC TUN Mode via Wintun + netstack-smoltcp (TCP + UDP/DNS)
+
+use std::collections::HashMap;
+use std::env;
+use std::fs;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::os::windows::process::CommandExt;
+use std::process::Command;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use rustls::ClientConfig;
+use serde::Deserialize;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderValue;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::{client_async_tls_with_config, Connector};
+
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+const TUN_NAME: &str = "NejmaX-TUN";
+
+#[derive(Debug, Clone, Deserialize)]
+struct CoreConfig {
+    server: String,
+    port: u16,
+    uuid: String,
+    #[serde(default)]
+    sni: String,
+    #[serde(default)]
+    host: String,
+    #[serde(default = "default_path")]
+    path: String,
+    #[serde(default = "default_http_port")]
+    http_port: u16,
+    #[serde(default = "default_socks_port")]
+    socks_port: u16,
+    #[serde(default)]
+    tun: bool,
+}
+
+fn default_path() -> String {
+    "/vless".to_string()
+}
+fn default_http_port() -> u16 {
+    10809
+}
+fn default_socks_port() -> u16 {
+    10808
+}
+
+#[derive(Clone)]
+struct SharedState {
+    cfg: CoreConfig,
+    uuid_bytes: [u8; 16],
+    tls_config: Arc<ClientConfig>,
+}
+
+fn parse_uuid(s: &str) -> Result<[u8; 16], String> {
+    let hex_str: String = s.chars().filter(|c| *c != '-').collect();
+    if hex_str.len() != 32 {
+        return Err(format!("Invalid UUID length: {}", s));
+    }
+    let bytes = hex::decode(&hex_str).map_err(|e| format!("Invalid UUID hex: {}", e))?;
+    let mut out = [0u8; 16];
+    out.copy_from_slice(&bytes);
+    Ok(out)
+}
+
+fn build_tls_config() -> Arc<ClientConfig> {
+    let mut root_store = rustls::RootCertStore::empty();
+    root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let cfg = ClientConfig::builder()
+        .with_root_certificates(root_store)
+        .with_no_client_auth();
+    Arc::new(cfg)
+}
+
+fn build_vless_header(
+    uuid: &[u8; 16],
+    cmd: u8,
+    target_host: &str,
+    target_port: u16,
+    first_payload: &[u8],
+) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(32 + target_host.len() + first_payload.len());
+    buf.push(0x00); // VLESS version 0
+    buf.extend_from_slice(uuid);
+    buf.push(0x00); // Addons length 0
+    buf.push(cmd); // 0x01 = TCP, 0x02 = UDP
+    buf.extend_from_slice(&target_port.to_be_bytes());
+
+    if let Ok(ip) = target_host.parse::<IpAddr>() {
+        match ip {
+            IpAddr::V4(v4) => {
+                buf.push(0x01);
+                buf.extend_from_slice(&v4.octets());
+            }
+            IpAddr::V6(v6) => {
+                buf.push(0x03);
+                buf.extend_from_slice(&v6.octets());
+            }
+        }
+    } else {
+        let host_bytes = target_host.as_bytes();
+        buf.push(0x02);
+        buf.push(host_bytes.len() as u8);
+        buf.extend_from_slice(host_bytes);
+    }
+
+    if !first_payload.is_empty() {
+        buf.extend_from_slice(first_payload);
+    }
+    buf
+}
+
+fn parse_early_data_limit(path: &str) -> (String, usize) {
+    if let Some(idx) = path.find("?ed=") {
+        let ed_str = &path[idx + 4..];
+        let num_str: String = ed_str.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if let Ok(limit) = num_str.parse::<usize>() {
+            return (path[..idx].to_string(), limit);
+        }
+    }
+    (path.to_string(), 0)
+}
+
+async fn connect_vless_ws(
+    state: &SharedState,
+    early_data: Option<&[u8]>,
+) -> Result<
+    (
+        tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>,
+        bool,
+    ),
+    String,
+> {
+    let remote_addr = format!("{}:{}", state.cfg.server, state.cfg.port);
+    let tcp = tokio::time::timeout(Duration::from_secs(10), TcpStream::connect(&remote_addr))
+        .await
+        .map_err(|_| format!("TCP timeout connecting to {}", remote_addr))?
+        .map_err(|e| format!("TCP connect error to {}: {}", remote_addr, e))?;
+    let _ = tcp.set_nodelay(true);
+
+    let sni = if !state.cfg.sni.is_empty() {
+        state.cfg.sni.clone()
+    } else if !state.cfg.host.is_empty() {
+        state.cfg.host.clone()
+    } else {
+        state.cfg.server.clone()
+    };
+    let host_hdr = if !state.cfg.host.is_empty() {
+        state.cfg.host.clone()
+    } else {
+        sni.clone()
+    };
+    let raw_path = if state.cfg.path.starts_with('/') {
+        state.cfg.path.clone()
+    } else {
+        format!("/{}", state.cfg.path)
+    };
+    let (clean_path, ed_limit) = parse_early_data_limit(&raw_path);
+
+    let ws_url = format!("wss://{}{}", sni, clean_path);
+    let mut req = ws_url
+        .into_client_request()
+        .map_err(|e| format!("WS request error: {}", e))?;
+    req.headers_mut().insert(
+        "Host",
+        HeaderValue::from_str(&host_hdr).map_err(|e| format!("Invalid Host header: {}", e))?,
+    );
+    req.headers_mut().insert(
+        "User-Agent",
+        HeaderValue::from_static("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"),
+    );
+
+    let mut sent_early = false;
+    if ed_limit > 0 {
+        if let Some(ed) = early_data {
+            if !ed.is_empty() && ed.len() <= ed_limit {
+                use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+                let encoded = URL_SAFE_NO_PAD.encode(ed);
+                if let Ok(hv) = HeaderValue::from_str(&encoded) {
+                    req.headers_mut().insert("Sec-WebSocket-Protocol", hv);
+                    sent_early = true;
+                }
+            }
+        }
+    }
+
+    let connector = Connector::Rustls(state.tls_config.clone());
+    let (ws_stream, _) = tokio::time::timeout(
+        Duration::from_secs(10),
+        client_async_tls_with_config(req, tcp, None, Some(connector)),
+    )
+    .await
+    .map_err(|_| "TLS/WS handshake timeout".to_string())?
+    .map_err(|e| format!("TLS/WS handshake failed: {}", e))?;
+
+    Ok((ws_stream, sent_early))
+}
+
+async fn relay_vless_stream<S>(
+    state: Arc<SharedState>,
+    client: S,
+    target_host: String,
+    target_port: u16,
+    initial_payload: Vec<u8>,
+) -> Result<(), String>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let (mut client_read, mut client_write) = tokio::io::split(client);
+    let mut buf = vec![0u8; 32768];
+
+    // First-packet piggybacking: grab the client's first chunk (e.g. TLS ClientHello)
+    // and send it in the same WebSocket frame as the VLESS header (saves 1 full RTT!).
+    let first_payload = if !initial_payload.is_empty() {
+        initial_payload
+    } else {
+        match tokio::time::timeout(Duration::from_millis(50), client_read.read(&mut buf)).await {
+            Ok(Ok(n)) if n > 0 => buf[..n].to_vec(),
+            _ => Vec::new(),
+        }
+    };
+
+    let header = build_vless_header(
+        &state.uuid_bytes,
+        0x01,
+        &target_host,
+        target_port,
+        &first_payload,
+    );
+
+    let (ws_stream, sent_early) = connect_vless_ws(&state, Some(&header)).await?;
+    let (mut ws_write, mut ws_read) = ws_stream.split();
+
+    if !sent_early {
+        ws_write
+            .send(Message::Binary(header))
+            .await
+            .map_err(|e| format!("Failed to send VLESS header: {}", e))?;
+    }
+
+    let mut first_resp = true;
+    let mut ping_interval = tokio::time::interval(Duration::from_secs(25));
+    ping_interval.tick().await; // skip immediate first tick
+    let mut awaiting_pong = false;
+
+    loop {
+        tokio::select! {
+            _ = ping_interval.tick() => {
+                if awaiting_pong {
+                    // Server/Cloudflare/NAT silently dropped this idle socket -> close cleanly so client reconnects immediately
+                    let _ = ws_write.close().await;
+                    break;
+                }
+                if ws_write.send(Message::Ping(vec![0x4E, 0x58])).await.is_err() {
+                    break;
+                }
+                awaiting_pong = true;
+            }
+            res = client_read.read(&mut buf) => {
+                match res {
+                    Ok(0) => {
+                        let _ = ws_write.close().await;
+                        break;
+                    }
+                    Ok(n) => {
+                        if ws_write.send(Message::Binary(buf[..n].to_vec())).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            msg = ws_read.next() => {
+                match msg {
+                    Some(Ok(Message::Binary(data))) => {
+                        awaiting_pong = false;
+                        let slice = if first_resp {
+                            first_resp = false;
+                            if data.len() >= 2 {
+                                let addons_len = data[1] as usize;
+                                let offset = 2 + addons_len;
+                                if offset <= data.len() { &data[offset..] } else { &[] }
+                            } else {
+                                &[]
+                            }
+                        } else {
+                            &data[..]
+                        };
+                        if !slice.is_empty() && client_write.write_all(slice).await.is_err() {
+                            break;
+                        }
+                    }
+                    Some(Ok(Message::Pong(_))) => {
+                        awaiting_pong = false;
+                    }
+                    Some(Ok(Message::Ping(p))) => {
+                        awaiting_pong = false;
+                        let _ = ws_write.send(Message::Pong(p)).await;
+                    }
+                    Some(Ok(Message::Close(_))) | None => break,
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+async fn handle_http_client(mut client: TcpStream, state: Arc<SharedState>) {
+    let _ = client.set_nodelay(true);
+    let mut buf = vec![0u8; 8192];
+    let n = match client.read(&mut buf).await {
+        Ok(n) if n > 0 => n,
+        _ => return,
+    };
+
+    let req_str = String::from_utf8_lossy(&buf[..n]);
+    let first_line = match req_str.lines().next() {
+        Some(l) => l,
+        None => return,
+    };
+    let parts: Vec<&str> = first_line.split_whitespace().collect();
+    if parts.len() < 3 {
+        return;
+    }
+
+    let method = parts[0];
+    let target = parts[1];
+
+    if method.eq_ignore_ascii_case("CONNECT") {
+        let (host, port) = match target.rsplit_once(':') {
+            Some((h, p)) => (h.to_string(), p.parse::<u16>().unwrap_or(443)),
+            None => (target.to_string(), 443),
+        };
+        if client
+            .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            .await
+            .is_err()
+        {
+            return;
+        }
+        if let Err(e) = relay_vless_stream(state, client, host, port, Vec::new()).await {
+            eprintln!("[WARN] HTTP CONNECT relay error: {}", e);
+        }
+    } else {
+        let stripped = target.strip_prefix("http://").unwrap_or(target);
+        let (host_port, rest_path) = match stripped.find('/') {
+            Some(idx) => (&stripped[..idx], &stripped[idx..]),
+            None => (stripped, "/"),
+        };
+        let (host, port) = match host_port.rsplit_once(':') {
+            Some((h, p)) => (h.to_string(), p.parse::<u16>().unwrap_or(80)),
+            None => (host_port.to_string(), 80),
+        };
+
+        let mut rebuilt = format!("{} {} {}\r\n", method, rest_path, parts[2]);
+        if let Some(hdr_end) = req_str.find("\r\n") {
+            rebuilt.push_str(&req_str[hdr_end + 2..]);
+        }
+
+        if let Err(e) = relay_vless_stream(state, client, host, port, rebuilt.into_bytes()).await {
+            eprintln!("[WARN] HTTP relay error: {}", e);
+        }
+    }
+}
+
+async fn handle_socks5_client(mut client: TcpStream, state: Arc<SharedState>) {
+    let _ = client.set_nodelay(true);
+    let mut hdr = [0u8; 2];
+    if client.read_exact(&mut hdr).await.is_err() || hdr[0] != 0x05 {
+        return;
+    }
+    let nmethods = hdr[1] as usize;
+    let mut methods = vec![0u8; nmethods];
+    if client.read_exact(&mut methods).await.is_err() {
+        return;
+    }
+    if client.write_all(&[0x05, 0x00]).await.is_err() {
+        return;
+    }
+
+    let mut req = [0u8; 4];
+    if client.read_exact(&mut req).await.is_err() || req[0] != 0x05 || req[1] != 0x01 {
+        return;
+    }
+
+    let host = match req[3] {
+        0x01 => {
+            let mut ip = [0u8; 4];
+            if client.read_exact(&mut ip).await.is_err() {
+                return;
+            }
+            Ipv4Addr::from(ip).to_string()
+        }
+        0x03 => {
+            let mut len = [0u8; 1];
+            if client.read_exact(&mut len).await.is_err() {
+                return;
+            }
+            let mut domain = vec![0u8; len[0] as usize];
+            if client.read_exact(&mut domain).await.is_err() {
+                return;
+            }
+            String::from_utf8_lossy(&domain).to_string()
+        }
+        0x04 => {
+            let mut ip = [0u8; 16];
+            if client.read_exact(&mut ip).await.is_err() {
+                return;
+            }
+            Ipv6Addr::from(ip).to_string()
+        }
+        _ => return,
+    };
+
+    let mut port_bytes = [0u8; 2];
+    if client.read_exact(&mut port_bytes).await.is_err() {
+        return;
+    }
+    let port = u16::from_be_bytes(port_bytes);
+
+    let reply = [0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0];
+    if client.write_all(&reply).await.is_err() {
+        return;
+    }
+
+    if let Err(e) = relay_vless_stream(state, client, host, port, Vec::new()).await {
+        eprintln!("[WARN] SOCKS5 relay error: {}", e);
+    }
+}
+
+/// Detect the current physical default gateway IP on Windows (excluding TUN gateways)
+fn get_default_gateway() -> Option<String> {
+    let out = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "(Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Where-Object { $_.NextHop -ne '198.18.0.2' -and $_.NextHop -ne '172.19.0.2' -and $_.NextHop -ne '0.0.0.0' } | Sort-Object RouteMetric | Select-Object -First 1).NextHop",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    let gw = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if gw.is_empty() || gw == "0.0.0.0" {
+        None
+    } else {
+        Some(gw)
+    }
+}
+
+fn get_tun_if_index() -> Option<String> {
+    let out = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-Command",
+            &format!("(Get-NetAdapter -Name '{}' -ErrorAction SilentlyContinue).ifIndex", TUN_NAME),
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    let idx = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if idx.is_empty() { None } else { Some(idx) }
+}
+
+fn configure_tun_interface(server_ip: &str) {
+    // 0. Clean up any legacy 172.19.0.2 or stale 198.18.0.2 routes first
+    for gw in ["172.19.0.2", "198.18.0.2"] {
+        let _ = Command::new("route")
+            .args(["delete", "0.0.0.0", "mask", "128.0.0.0", gw])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+        let _ = Command::new("route")
+            .args(["delete", "128.0.0.0", "mask", "128.0.0.0", gw])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+    }
+
+    // 1. Bypass server IP & private LAN/Hotspot ranges via physical gateway
+    if let Some(gw) = get_default_gateway() {
+        let _ = Command::new("route")
+            .args(["add", server_ip, "mask", "255.255.255.255", &gw, "metric", "1"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+        for (net, mask) in [
+            ("192.168.0.0", "255.255.0.0"),
+            ("172.16.0.0", "255.240.0.0"),
+            ("10.0.0.0", "255.0.0.0"),
+        ] {
+            let _ = Command::new("route")
+                .args(["add", net, "mask", mask, &gw, "metric", "2"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+        }
+    }
+
+    // 2. Assign RFC 2544 IP 198.18.0.1/30 (zero overlap with 172.16/12!) & DNS 1.1.1.1 to NejmaX-TUN
+    let _ = Command::new("netsh")
+        .args([
+            "interface",
+            "ip",
+            "set",
+            "address",
+            &format!("name={}", TUN_NAME),
+            "static",
+            "198.18.0.1",
+            "255.255.255.252",
+            "198.18.0.2",
+            "gwmetric=1",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+
+    let _ = Command::new("netsh")
+        .args([
+            "interface",
+            "ip",
+            "set",
+            "dns",
+            &format!("name={}", TUN_NAME),
+            "static",
+            "1.1.1.1",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+
+    let _ = Command::new("netsh")
+        .args([
+            "interface",
+            "ipv4",
+            "set",
+            "subinterface",
+            TUN_NAME,
+            "mtu=1400",
+            "store=active",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+
+    // Give Windows a brief moment to bind 198.18.0.1 before attaching explicit IF routes
+    std::thread::sleep(Duration::from_millis(350));
+
+    // 3. Route all traffic (0.0.0.0/1 + 128.0.0.0/1) explicitly on NejmaX-TUN's Interface Index!
+    if let Some(if_idx) = get_tun_if_index() {
+        let _ = Command::new("route")
+            .args(["add", "0.0.0.0", "mask", "128.0.0.0", "198.18.0.2", "metric", "5", "IF", &if_idx])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+        let _ = Command::new("route")
+            .args(["add", "128.0.0.0", "mask", "128.0.0.0", "198.18.0.2", "metric", "5", "IF", &if_idx])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+    }
+}
+
+fn cleanup_tun_routes(server_ip: &str) {
+    for gw in ["198.18.0.2", "172.19.0.2"] {
+        let _ = Command::new("route")
+            .args(["delete", "0.0.0.0", "mask", "128.0.0.0", gw])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+        let _ = Command::new("route")
+            .args(["delete", "128.0.0.0", "mask", "128.0.0.0", gw])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+    }
+    let _ = Command::new("route")
+        .args(["delete", server_ip])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+    for (net, mask) in [
+        ("192.168.0.0", "255.255.0.0"),
+        ("172.16.0.0", "255.240.0.0"),
+        ("10.0.0.0", "255.0.0.0"),
+    ] {
+        let _ = Command::new("route")
+            .args(["delete", net, "mask", mask])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+    }
+}
+
+async fn start_tun_mode(state: Arc<SharedState>) -> Result<(), String> {
+    let dll_path = env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("wintun.dll")))
+        .filter(|p| p.exists())
+        .unwrap_or_else(|| std::path::PathBuf::from("wintun.dll"));
+
+    let wintun = unsafe { wintun::load_from_path(&dll_path) }
+        .map_err(|e| format!("Failed to load wintun.dll ({:?}): {}", dll_path, e))?;
+
+    let adapter = wintun::Adapter::create(&wintun, TUN_NAME, "NejmaX", None)
+        .map_err(|e| format!("Failed to create Wintun adapter (need Admin/Service): {}", e))?;
+
+    let session = Arc::new(
+        adapter
+            .start_session(wintun::MAX_RING_CAPACITY)
+            .map_err(|e| format!("Failed to start Wintun session: {}", e))?,
+    );
+
+    configure_tun_interface(&state.cfg.server);
+    println!("[INFO] Wintun adapter '{}' active (198.18.0.1/30)", TUN_NAME);
+
+    // Sleep/Wake & Route Auto-Recovery:
+    // If Windows enters Sleep/Modern Standby (e.g. PC locked) and wakes up later,
+    // Windows resets network routes. Detect the wall-clock jump and re-apply TUN routes automatically.
+    let wake_server_ip = state.cfg.server.clone();
+    tokio::spawn(async move {
+        let mut last_wall = std::time::SystemTime::now();
+        loop {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            let now_wall = std::time::SystemTime::now();
+            if let Ok(delta) = now_wall.duration_since(last_wall) {
+                if delta.as_secs() > 25 {
+                    println!(
+                        "[INFO] System wake detected ({}s elapsed) — restoring TUN routes...",
+                        delta.as_secs()
+                    );
+                    // Wait briefly for Wi-Fi / Hotspot to re-associate after wake
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                    configure_tun_interface(&wake_server_ip);
+                }
+            }
+            last_wall = std::time::SystemTime::now();
+        }
+    });
+
+    // Supervisor loop: if smoltcp-0.12.0 ever panics (e.g. TCP seq number underflow),
+    // automatically restart the userspace TCP/IP stack in <50ms on the same Wintun session!
+    let sup_state = state.clone();
+    let sup_session = session.clone();
+    tokio::spawn(async move {
+        loop {
+            match start_netstack_instance(sup_state.clone(), sup_session.clone()) {
+                Ok(runner_handle) => {
+                    let _ = runner_handle.await;
+                    eprintln!("[WARN] TUN stack panicked or exited — restarting automatically in 50ms...");
+                }
+                Err(e) => {
+                    eprintln!("[ERROR] Failed to start TUN stack: {}", e);
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    });
+
+    // Keep adapter alive forever
+    std::mem::forget(adapter);
+    Ok(())
+}
+
+fn start_netstack_instance(
+    state: Arc<SharedState>,
+    session: Arc<wintun::Session>,
+) -> Result<tokio::task::JoinHandle<()>, String> {
+    let (stack, runner, udp_socket, tcp_listener) = netstack_smoltcp::StackBuilder::default()
+        .enable_tcp(true)
+        .enable_udp(true)
+        .mtu(1400)
+        .tcp_recv_buffer_size(512 * 1024)
+        .tcp_send_buffer_size(512 * 1024)
+        .stack_buffer_size(4096)
+        .tcp_buffer_size(4096)
+        .udp_buffer_size(2048)
+        .build()
+        .map_err(|e| format!("Failed to build netstack-smoltcp: {}", e))?;
+
+    let runner_handle = tokio::spawn(async move {
+        if let Some(r) = runner {
+            let _ = r.await;
+        }
+    });
+
+    let (mut stack_sink, mut stack_stream) = stack.split();
+
+    // Wintun -> netstack (ignore malformed non-IP packets; never exit loop unless channel closes)
+    let rx_session = session.clone();
+    tokio::task::spawn_blocking(move || {
+        let rt = tokio::runtime::Handle::current();
+        while let Ok(pkt) = rx_session.receive_blocking() {
+            let bytes = pkt.bytes().to_vec();
+            if let Err(e) = rt.block_on(stack_sink.send(bytes)) {
+                if e.kind() == std::io::ErrorKind::BrokenPipe {
+                    break;
+                }
+            }
+        }
+    });
+
+    // netstack -> Wintun
+    let tx_session = session.clone();
+    tokio::spawn(async move {
+        while let Some(Ok(pkt)) = stack_stream.next().await {
+            if let Ok(mut w_pkt) = tx_session.allocate_send_packet(pkt.len() as u16) {
+                w_pkt.bytes_mut().copy_from_slice(&pkt);
+                tx_session.send_packet(w_pkt);
+            }
+        }
+    });
+
+    // Handle UDP (DNS with 5-min local RAM cache + Online Games with 60s VLESS-UDP Session Reuse)
+    if let Some(udp) = udp_socket {
+        let (mut udp_read, udp_write) = udp.split();
+        let udp_write = Arc::new(tokio::sync::Mutex::new(udp_write));
+        let sessions: Arc<tokio::sync::Mutex<HashMap<(SocketAddr, SocketAddr), tokio::sync::mpsc::Sender<Vec<u8>>>>> =
+            Arc::new(tokio::sync::Mutex::new(HashMap::new()));
+        let dns_cache: Arc<tokio::sync::Mutex<HashMap<Vec<u8>, (Vec<u8>, std::time::Instant)>>> =
+            Arc::new(tokio::sync::Mutex::new(HashMap::new()));
+        let udp_state = state.clone();
+
+        tokio::spawn(async move {
+            while let Some((mut data, local_addr, remote_addr)) = udp_read.next().await {
+                // Drop QUIC (UDP:443) so Chrome/YouTube instantly falls back to fast HTTP/2 over TCP
+                if remote_addr.port() == 443 {
+                    continue;
+                }
+
+                // Fast-path Local DNS Cache (port 53, 5-min TTL -> <1ms response!)
+                let dns_key = if remote_addr.port() == 53 && data.len() >= 12 {
+                    let key = data[2..].to_vec();
+                    let cached = {
+                        let guard = dns_cache.lock().await;
+                        guard.get(&key).and_then(|(resp, ts)| {
+                            if ts.elapsed() < Duration::from_secs(300) {
+                                Some(resp.clone())
+                            } else {
+                                None
+                            }
+                        })
+                    };
+                    if let Some(mut resp) = cached {
+                        resp[0] = data[0];
+                        resp[1] = data[1];
+                        let mut guard = udp_write.lock().await;
+                        let _ = guard.send((resp, remote_addr, local_addr)).await;
+                        continue;
+                    }
+                    Some(key)
+                } else {
+                    None
+                };
+
+                let key = (local_addr, remote_addr);
+                let existing_tx = {
+                    let guard = sessions.lock().await;
+                    guard.get(&key).cloned()
+                };
+
+                if let Some(tx) = existing_tx {
+                    match tx.try_send(data) {
+                        Ok(()) => continue,
+                        Err(tokio::sync::mpsc::error::TrySendError::Closed(d))
+                        | Err(tokio::sync::mpsc::error::TrySendError::Full(d)) => {
+                            data = d;
+                        }
+                    }
+                }
+
+                // Create a new persistent VLESS-UDP session for this (local_addr, remote_addr) flow
+                let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(64);
+                let _ = tx.try_send(data);
+                {
+                    let mut guard = sessions.lock().await;
+                    guard.insert(key, tx);
+                }
+
+                let s = udp_state.clone();
+                let w = udp_write.clone();
+                let sessions_ref = sessions.clone();
+                let dns_cache_ref = dns_cache.clone();
+
+                tokio::spawn(async move {
+                    if let Ok((ws, _)) = connect_vless_ws(&s, None).await {
+                        let (mut ws_w, mut ws_r) = ws.split();
+                        let mut first_send = true;
+                        let mut first_resp = true;
+                        let mut ping_interval = tokio::time::interval(Duration::from_secs(25));
+                        ping_interval.tick().await;
+
+                        loop {
+                            tokio::select! {
+                                _ = ping_interval.tick() => {
+                                    if ws_w.send(Message::Ping(vec![0x4E, 0x58])).await.is_err() {
+                                        break;
+                                    }
+                                }
+                                maybe_pkt = tokio::time::timeout(Duration::from_secs(60), rx.recv()) => {
+                                    match maybe_pkt {
+                                        Ok(Some(pkt)) => {
+                                            let mut framed = Vec::with_capacity(2 + pkt.len());
+                                            framed.extend_from_slice(&(pkt.len() as u16).to_be_bytes());
+                                            framed.extend_from_slice(&pkt);
+
+                                            let out_msg = if first_send {
+                                                first_send = false;
+                                                build_vless_header(
+                                                    &s.uuid_bytes,
+                                                    0x02,
+                                                    &remote_addr.ip().to_string(),
+                                                    remote_addr.port(),
+                                                    &framed,
+                                                )
+                                            } else {
+                                                framed
+                                            };
+
+                                            if ws_w.send(Message::Binary(out_msg)).await.is_err() {
+                                                break;
+                                            }
+                                        }
+                                        _ => break, // Channel closed or 60s idle timeout
+                                    }
+                                }
+                                msg = ws_r.next() => {
+                                    match msg {
+                                        Some(Ok(Message::Binary(resp))) => {
+                                            let mut off = 0usize;
+                                            if first_resp {
+                                                first_resp = false;
+                                                if resp.len() < 2 { continue; }
+                                                off = 2 + (resp[1] as usize);
+                                            }
+                                            while off + 2 <= resp.len() {
+                                                let ulen = u16::from_be_bytes([resp[off], resp[off + 1]]) as usize;
+                                                off += 2;
+                                                if off + ulen <= resp.len() {
+                                                    let payload = resp[off..off + ulen].to_vec();
+                                                    off += ulen;
+                                                    if let Some(ref dkey) = dns_key {
+                                                        if payload.len() >= 12 {
+                                                            let mut cguard = dns_cache_ref.lock().await;
+                                                            if cguard.len() >= 1000 {
+                                                                cguard.clear();
+                                                            }
+                                                            cguard.insert(dkey.clone(), (payload.clone(), std::time::Instant::now()));
+                                                        }
+                                                    }
+                                                    let mut guard = w.lock().await;
+                                                    let _ = guard.send((payload, remote_addr, local_addr)).await;
+                                                } else {
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                        Some(Ok(Message::Ping(p))) => {
+                                            let _ = ws_w.send(Message::Pong(p)).await;
+                                        }
+                                        Some(Ok(Message::Close(_))) | None => break,
+                                        _ => {}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let mut guard = sessions_ref.lock().await;
+                    guard.remove(&key);
+                });
+            }
+        });
+    }
+
+    // Handle TCP via VLESS TCP
+    if let Some(mut listener) = tcp_listener {
+        let tcp_state = state.clone();
+        tokio::spawn(async move {
+            while let Some((stream, _local_addr, remote_addr)) = listener.next().await {
+                let s = tcp_state.clone();
+                tokio::spawn(async move {
+                    let _ = relay_vless_stream(
+                        s,
+                        stream,
+                        remote_addr.ip().to_string(),
+                        remote_addr.port(),
+                        Vec::new(),
+                    )
+                    .await;
+                });
+            }
+        });
+    }
+
+    Ok(runner_handle)
+}
+
+#[tokio::main]
+async fn main() {
+    let args: Vec<String> = env::args().collect();
+    let cfg_path = args
+        .windows(2)
+        .find(|w| w[0] == "-c" || w[0] == "--config")
+        .map(|w| w[1].clone())
+        .unwrap_or_else(|| {
+            eprintln!("Usage: nejmax-core run -c <config.json>");
+            std::process::exit(1);
+        });
+
+    let raw = fs::read_to_string(&cfg_path).unwrap_or_else(|e| {
+        eprintln!("[ERROR] Failed to read {}: {}", cfg_path, e);
+        std::process::exit(1);
+    });
+
+    let mut cfg: CoreConfig = serde_json::from_str(&raw).unwrap_or_else(|e| {
+        eprintln!("[ERROR] Invalid JSON config: {}", e);
+        std::process::exit(1);
+    });
+
+    // Resolve domain server to IPv4 once so Windows `route add` & TUN bypass never fail
+    if cfg.server.parse::<Ipv4Addr>().is_err() {
+        use std::net::ToSocketAddrs;
+        if cfg.sni.is_empty() {
+            cfg.sni = cfg.server.clone();
+        }
+        if cfg.host.is_empty() {
+            cfg.host = cfg.server.clone();
+        }
+        if let Ok(addrs) = (cfg.server.as_str(), cfg.port).to_socket_addrs() {
+            if let Some(v4) = addrs.filter_map(|a| match a.ip() { IpAddr::V4(ip) => Some(ip), _ => None }).next() {
+                println!("[INFO] Resolved server {} -> {}", cfg.server, v4);
+                cfg.server = v4.to_string();
+            }
+        }
+    }
+
+    let uuid_bytes = parse_uuid(&cfg.uuid).unwrap_or_else(|e| {
+        eprintln!("[ERROR] {}", e);
+        std::process::exit(1);
+    });
+
+    let state = Arc::new(SharedState {
+        cfg: cfg.clone(),
+        uuid_bytes,
+        tls_config: build_tls_config(),
+    });
+
+    if cfg.tun {
+        if let Err(e) = start_tun_mode(state.clone()).await {
+            eprintln!("[ERROR] TUN mode failed: {}", e);
+            std::process::exit(1);
+        }
+    }
+
+    let http_addr = format!("127.0.0.1:{}", cfg.http_port);
+    let socks_addr = format!("127.0.0.1:{}", cfg.socks_port);
+
+    let http_listener = TcpListener::bind(&http_addr).await.unwrap_or_else(|e| {
+        eprintln!("[ERROR] Failed to bind HTTP {}: {}", http_addr, e);
+        std::process::exit(1);
+    });
+    let socks_listener = TcpListener::bind(&socks_addr).await.unwrap_or_else(|e| {
+        eprintln!("[ERROR] Failed to bind SOCKS5 {}: {}", socks_addr, e);
+        std::process::exit(1);
+    });
+
+    println!(
+        "[INFO] nejmax-core started | TUN={} | HTTP={} | SOCKS5={} | Server={}:{} | SNI={}",
+        cfg.tun, http_addr, socks_addr, cfg.server, cfg.port, cfg.sni
+    );
+
+    let http_state = state.clone();
+    tokio::spawn(async move {
+        loop {
+            if let Ok((stream, _)) = http_listener.accept().await {
+                let s = http_state.clone();
+                tokio::spawn(handle_http_client(stream, s));
+            }
+        }
+    });
+
+    let server_ip_for_cleanup = cfg.server.clone();
+    let is_tun = cfg.tun;
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            if is_tun {
+                cleanup_tun_routes(&server_ip_for_cleanup);
+            }
+            std::process::exit(0);
+        }
+    });
+
+    loop {
+        if let Ok((stream, _)) = socks_listener.accept().await {
+            let s = state.clone();
+            tokio::spawn(handle_socks5_client(stream, s));
+        }
+    }
+}
