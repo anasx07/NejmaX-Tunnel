@@ -10,6 +10,9 @@ jobs:
   check:
     runs-on: windows-latest
     steps:
+      - name: Configure SHA-256 Git object format
+        run: git config --global init.defaultObjectFormat sha256
+
       - name: Checkout repository
         uses: actions/checkout@v4
 
