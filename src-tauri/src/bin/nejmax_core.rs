@@ -4,14 +4,14 @@
 //!   - SOCKS5 Proxy (127.0.0.1:10808)
 //!   - Full PC TUN Mode via Wintun + netstack-smoltcp (TCP + UDP/DNS)
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::env;
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::os::windows::process::CommandExt;
 use std::process::Command;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use rustls::ClientConfig;
@@ -55,11 +55,23 @@ fn default_socks_port() -> u16 {
     10808
 }
 
+type WsStream = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
+
+struct PooledWs {
+    stream: WsStream,
+    created_at: Instant,
+}
+
+const WS_POOL_SIZE: usize = 4;
+const WS_POOL_MAX_AGE_SECS: u64 = 20;
+
 #[derive(Clone)]
 struct SharedState {
     cfg: CoreConfig,
     uuid_bytes: [u8; 16],
     tls_config: Arc<ClientConfig>,
+    ws_pool: Arc<tokio::sync::Mutex<VecDeque<PooledWs>>>,
+    pool_notify: Arc<tokio::sync::Notify>,
 }
 
 fn parse_uuid(s: &str) -> Result<[u8; 16], String> {
@@ -134,13 +146,27 @@ fn parse_early_data_limit(path: &str) -> (String, usize) {
 async fn connect_vless_ws(
     state: &SharedState,
     early_data: Option<&[u8]>,
-) -> Result<
-    (
-        tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>,
-        bool,
-    ),
-    String,
-> {
+) -> Result<(WsStream, bool), String> {
+    // 1. Fast-path: grab a pre-warmed TLS+WS connection from the pool (0ms handshake!)
+    {
+        let mut pool = state.ws_pool.lock().await;
+        while let Some(item) = pool.pop_front() {
+            if item.created_at.elapsed().as_secs() < WS_POOL_MAX_AGE_SECS {
+                state.pool_notify.notify_one();
+                return Ok((item.stream, false));
+            }
+        }
+    }
+    state.pool_notify.notify_one();
+
+    // 2. Fallback: dial a fresh TLS+WS connection (with 0-RTT early-data if configured)
+    dial_vless_ws(state, early_data).await
+}
+
+async fn dial_vless_ws(
+    state: &SharedState,
+    early_data: Option<&[u8]>,
+) -> Result<(WsStream, bool), String> {
     let remote_addr = format!("{}:{}", state.cfg.server, state.cfg.port);
     let tcp = tokio::time::timeout(Duration::from_secs(10), TcpStream::connect(&remote_addr))
         .await
@@ -989,6 +1015,8 @@ async fn main() {
         cfg: cfg.clone(),
         uuid_bytes,
         tls_config: build_tls_config(),
+        ws_pool: Arc::new(tokio::sync::Mutex::new(VecDeque::with_capacity(WS_POOL_SIZE))),
+        pool_notify: Arc::new(tokio::sync::Notify::new()),
     });
 
     if cfg.tun {
@@ -997,6 +1025,49 @@ async fn main() {
             std::process::exit(1);
         }
     }
+
+    // Background WebSocket Pre-Warming Pool (keeps 4 fresh TLS+WS connections ready for 0ms handshakes)
+    let pool_state = state.clone();
+    tokio::spawn(async move {
+        loop {
+            // Evict expired connections and check how many we need
+            let needed = {
+                let mut pool = pool_state.ws_pool.lock().await;
+                pool.retain(|item| item.created_at.elapsed().as_secs() < WS_POOL_MAX_AGE_SECS);
+                WS_POOL_SIZE.saturating_sub(pool.len())
+            };
+
+            if needed > 0 {
+                let mut had_error = false;
+                for _ in 0..needed {
+                    match dial_vless_ws(&pool_state, None).await {
+                        Ok((ws, _)) => {
+                            let mut pool = pool_state.ws_pool.lock().await;
+                            if pool.len() < WS_POOL_SIZE {
+                                pool.push_back(PooledWs {
+                                    stream: ws,
+                                    created_at: Instant::now(),
+                                });
+                            }
+                        }
+                        Err(_) => {
+                            had_error = true;
+                            break;
+                        }
+                    }
+                }
+                if had_error {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    continue;
+                }
+            }
+
+            tokio::select! {
+                _ = pool_state.pool_notify.notified() => {}
+                _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+            }
+        }
+    });
 
     let http_addr = format!("127.0.0.1:{}", cfg.http_port);
     let socks_addr = format!("127.0.0.1:{}", cfg.socks_port);
