@@ -389,8 +389,35 @@ impl ProfileManager {
             "path": path,
             "http_port": 10809,
             "socks_port": 10808,
-            "tun": mode == TunnelMode::Tun
+            "tun": mode == TunnelMode::Tun,
+            "bypass_domains": Self::load_bypass_domains()
         })
+    }
+
+    fn split_tunnel_path() -> std::path::PathBuf {
+        let mut dir = dirs::data_local_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
+        dir.push("NejmaX");
+        let _ = std::fs::create_dir_all(&dir);
+        dir.push("split_tunnel.json");
+        dir
+    }
+
+    pub fn load_bypass_domains() -> Vec<String> {
+        let path = Self::split_tunnel_path();
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_bypass_domains(domains: &[String]) -> Result<(), String> {
+        let cleaned: Vec<String> = domains
+            .iter()
+            .map(|d| d.trim().to_string())
+            .filter(|d| !d.is_empty())
+            .collect();
+        let json = serde_json::to_string_pretty(&cleaned).map_err(|e| e.to_string())?;
+        std::fs::write(Self::split_tunnel_path(), json).map_err(|e| e.to_string())
     }
 
     /// Converts a Reality/VLESS Profile into an executable Xray-core JSON configuration.
