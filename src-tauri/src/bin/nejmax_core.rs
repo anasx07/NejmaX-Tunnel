@@ -441,22 +441,33 @@ async fn handle_socks5_client(mut client: TcpStream, state: Arc<SharedState>) {
 }
 
 /// Detect the current physical default gateway IP on Windows (excluding TUN gateways)
+/// Uses native `route print 0.0.0.0` (<5ms, zero PowerShell overhead) so it can be polled every 3s.
 fn get_default_gateway() -> Option<String> {
-    let out = Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-Command",
-            "(Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Where-Object { $_.NextHop -ne '198.18.0.2' -and $_.NextHop -ne '172.19.0.2' -and $_.NextHop -ne '0.0.0.0' } | Sort-Object RouteMetric | Select-Object -First 1).NextHop",
-        ])
+    let out = Command::new("route")
+        .args(["print", "0.0.0.0"])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .ok()?;
-    let gw = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if gw.is_empty() || gw == "0.0.0.0" {
-        None
-    } else {
-        Some(gw)
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut best: Option<(u32, String)> = None;
+    for line in text.lines() {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        // Format: NetworkDestination  Netmask  Gateway  Interface  Metric
+        if cols.len() >= 5 && cols[0] == "0.0.0.0" && cols[1] == "0.0.0.0" {
+            let gw = cols[2];
+            if gw == "On-link" || gw == "0.0.0.0" || gw == "198.18.0.2" || gw == "172.19.0.2" {
+                continue;
+            }
+            if gw.parse::<std::net::Ipv4Addr>().is_err() {
+                continue;
+            }
+            let metric: u32 = cols[4].parse().unwrap_or(9999);
+            if best.as_ref().map(|(m, _)| metric < *m).unwrap_or(true) {
+                best = Some((metric, gw.to_string()));
+            }
+        }
     }
+    best.map(|(_, gw)| gw)
 }
 
 fn get_tun_if_index() -> Option<String> {
@@ -487,6 +498,11 @@ fn configure_tun_interface(server_ip: &str) {
     }
 
     // 1. Bypass server IP & private LAN/Hotspot ranges via physical gateway
+    // Always delete any stale server_ip route first so switching Wi-Fi <-> USB Tethering never loops!
+    let _ = Command::new("route")
+        .args(["delete", server_ip])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
     if let Some(gw) = get_default_gateway() {
         let _ = Command::new("route")
             .args(["add", server_ip, "mask", "255.255.255.255", &gw, "metric", "1"])
@@ -497,6 +513,10 @@ fn configure_tun_interface(server_ip: &str) {
             ("172.16.0.0", "255.240.0.0"),
             ("10.0.0.0", "255.0.0.0"),
         ] {
+            let _ = Command::new("route")
+                .args(["delete", net, "mask", mask])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
             let _ = Command::new("route")
                 .args(["add", net, "mask", mask, &gw, "metric", "2"])
                 .creation_flags(CREATE_NO_WINDOW)
@@ -612,27 +632,55 @@ async fn start_tun_mode(state: Arc<SharedState>) -> Result<(), String> {
     configure_tun_interface(&state.cfg.server);
     println!("[INFO] Wintun adapter '{}' active (198.18.0.1/30)", TUN_NAME);
 
-    // Sleep/Wake & Route Auto-Recovery:
-    // If Windows enters Sleep/Modern Standby (e.g. PC locked) and wakes up later,
-    // Windows resets network routes. Detect the wall-clock jump and re-apply TUN routes automatically.
+    // Network-Change & Sleep/Wake Route Auto-Recovery:
+    // Polls the physical default gateway every 3s (via fast native `route print`).
+    // - If Windows wakes from Sleep/Modern Standby, restores all TUN routes.
+    // - If the user switches networks (e.g. Wi-Fi <-> iPhone USB Tethering <-> Ethernet),
+    //   immediately updates the server bypass route to the new gateway to prevent routing loops (os error 10048).
     let wake_server_ip = state.cfg.server.clone();
     tokio::spawn(async move {
         let mut last_wall = std::time::SystemTime::now();
+        let mut last_gw = tokio::task::spawn_blocking(get_default_gateway)
+            .await
+            .ok()
+            .flatten();
         loop {
-            tokio::time::sleep(Duration::from_secs(10)).await;
+            tokio::time::sleep(Duration::from_secs(3)).await;
             let now_wall = std::time::SystemTime::now();
             if let Ok(delta) = now_wall.duration_since(last_wall) {
-                if delta.as_secs() > 25 {
+                if delta.as_secs() > 20 {
                     println!(
                         "[INFO] System wake detected ({}s elapsed) — restoring TUN routes...",
                         delta.as_secs()
                     );
-                    // Wait briefly for Wi-Fi / Hotspot to re-associate after wake
-                    tokio::time::sleep(Duration::from_secs(3)).await;
-                    configure_tun_interface(&wake_server_ip);
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    let srv = wake_server_ip.clone();
+                    let _ = tokio::task::spawn_blocking(move || configure_tun_interface(&srv)).await;
+                    last_gw = tokio::task::spawn_blocking(get_default_gateway)
+                        .await
+                        .ok()
+                        .flatten();
+                    last_wall = std::time::SystemTime::now();
+                    continue;
                 }
             }
-            last_wall = std::time::SystemTime::now();
+            last_wall = now_wall;
+
+            let current_gw = tokio::task::spawn_blocking(get_default_gateway)
+                .await
+                .ok()
+                .flatten();
+            if let Some(ref gw) = current_gw {
+                if last_gw.as_deref() != Some(gw.as_str()) {
+                    println!(
+                        "[INFO] Network change detected (gateway {:?} -> {}) — updating TUN bypass routes...",
+                        last_gw, gw
+                    );
+                    let srv = wake_server_ip.clone();
+                    let _ = tokio::task::spawn_blocking(move || configure_tun_interface(&srv)).await;
+                    last_gw = current_gw;
+                }
+            }
         }
     });
 
