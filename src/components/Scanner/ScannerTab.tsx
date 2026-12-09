@@ -14,23 +14,87 @@ import {
   Sparkles,
 } from 'lucide-react';
 
+const CF_ANYCAST_RANGES: Array<[number, number, number, number]> = [
+  // [a, bMin, bMax, cMax] for a.b.c.d
+  [104, 16, 31, 254],
+  [172, 64, 67, 254],
+  [162, 159, 159, 254],
+  [188, 114, 114, 99],
+];
+
+function generateFreshCloudflareIps(count = 50): string[] {
+  const ips = new Set<string>();
+  while (ips.size < count) {
+    const [a, bMin, bMax, cMax] =
+      CF_ANYCAST_RANGES[Math.floor(Math.random() * CF_ANYCAST_RANGES.length)];
+    const b = bMin + Math.floor(Math.random() * (bMax - bMin + 1));
+    const cMin = a === 188 ? 96 : 1;
+    const c = cMin + Math.floor(Math.random() * (cMax - cMin + 1));
+    const d = 1 + Math.floor(Math.random() * 253);
+    ips.add(`${a}.${b}.${c}.${d}`);
+  }
+  return Array.from(ips);
+}
+
 const PRESETS = [
   {
-    name: 'Cloudflare Clean IPs (104.18.x.x / 104.16.x.x)',
+    name: 'Cloudflare Clean IPs (50+ Extended *6)',
     operator: 'Cloudflare',
     targets: [
+      '104.18.37.127',
       '104.18.23.45',
       '104.18.32.10',
       '104.18.89.102',
+      '104.18.10.20',
+      '104.18.14.101',
+      '104.18.25.88',
+      '104.18.40.15',
+      '104.18.52.77',
+      '104.18.112.44',
       '104.16.89.201',
       '104.16.12.5',
+      '104.16.51.111',
+      '104.16.132.229',
+      '104.16.133.229',
+      '104.16.248.249',
+      '104.16.249.249',
       '104.17.65.1',
+      '104.17.105.45',
+      '104.17.148.22',
+      '104.17.210.12',
       '104.19.45.12',
+      '104.19.142.33',
+      '104.19.222.79',
+      '104.20.15.88',
+      '104.20.66.19',
       '104.21.32.19',
+      '104.21.48.202',
+      '104.21.75.14',
+      '104.22.10.55',
+      '104.24.10.10',
+      '104.26.4.22',
+      '104.26.10.228',
+      '104.27.130.15',
+      '162.159.128.233',
+      '162.159.135.42',
+      '162.159.136.234',
+      '162.159.137.232',
       '162.159.138.6',
+      '162.159.192.1',
       '172.64.150.12',
+      '172.64.152.88',
+      '172.64.155.140',
+      '172.64.229.10',
+      '172.65.32.248',
+      '172.66.40.100',
+      '172.67.70.194',
+      '172.67.140.55',
       '172.67.182.20',
       '172.67.200.44',
+      '188.114.96.3',
+      '188.114.97.7',
+      '188.114.98.12',
+      '188.114.99.20',
     ],
   },
   {
@@ -253,9 +317,24 @@ export const ScannerTab: React.FC = () => {
         {/* Input & Port Grid */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mt-4">
           <div className="md:col-span-3">
-            <label className="text-xs font-semibold text-zinc-400 block mb-1">
-              Targets (IPs or Domain Names, one per line):
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-xs font-semibold text-zinc-400">
+                Targets (IPs or Domain Names, one per line):
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  const fresh = generateFreshCloudflareIps(50);
+                  setCustomTargets(fresh.join('\n'));
+                  addLog('Generated 50 fresh Cloudflare Anycast Clean IPs', 'info');
+                }}
+                disabled={isScanning}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] font-medium text-zinc-200 transition cursor-pointer disabled:opacity-50"
+              >
+                <Sparkles className="w-3 h-3 text-emerald-400" />
+                Generate 50 Fresh CF IPs
+              </button>
+            </div>
             <textarea
               rows={4}
               value={customTargets}
