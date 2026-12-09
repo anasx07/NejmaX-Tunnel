@@ -13,6 +13,8 @@ import {
   CheckCircle2,
   Power,
   Download,
+  Split,
+  X,
 } from 'lucide-react';
 
 export const Navigation: React.FC = () => {
@@ -36,6 +38,41 @@ export const Navigation: React.FC = () => {
   const [readyUpdate, setReadyUpdate] = useState<{ version: string; path: string } | null>(null);
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [splitModalOpen, setSplitModalOpen] = useState(false);
+  const [bypassDomains, setBypassDomains] = useState<string[]>([]);
+  const [bypassText, setBypassText] = useState('');
+
+  useEffect(() => {
+    TauriBridge.getBypassDomains().then((list) => {
+      setBypassDomains(list);
+      setBypassText(list.join('\n'));
+    });
+  }, []);
+
+  const handleSaveBypass = async () => {
+    const cleaned = Array.from(
+      new Set(
+        bypassText
+          .split(/[\n,]+/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+      )
+    );
+    await TauriBridge.setBypassDomains(cleaned);
+    setBypassDomains(cleaned);
+    setBypassText(cleaned.join('\n'));
+    setSplitModalOpen(false);
+    addLog(`Split-Tunneling saved (${cleaned.length} bypass rules). Reconnect to apply.`, 'info');
+  };
+
+  const addBypassPreset = (entries: string[]) => {
+    const current = bypassText
+      .split(/[\n,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const merged = Array.from(new Set([...current, ...entries]));
+    setBypassText(merged.join('\n'));
+  };
 
   const handleToggleAutoUpdate = () => {
     const next = !autoUpdate;
@@ -215,6 +252,25 @@ export const Navigation: React.FC = () => {
           </div>
         )}
 
+        {/* Split Tunneling (Bypass Domains) */}
+        <button
+          onClick={() => setSplitModalOpen(true)}
+          title="Bypass specific domains directly without VPN"
+          className={`flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+            bypassDomains.length > 0
+              ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
+              : 'bg-zinc-900/60 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            <Split className={`w-3.5 h-3.5 ${bypassDomains.length > 0 ? 'text-emerald-400' : 'text-zinc-500'}`} />
+            <span>Split Tunnel</span>
+          </span>
+          <span className="text-[10px] font-mono uppercase">
+            {bypassDomains.length > 0 ? `${bypassDomains.length}` : 'OFF'}
+          </span>
+        </button>
+
         {/* Auto-Update Toggle */}
         <button
           onClick={handleToggleAutoUpdate}
@@ -306,6 +362,83 @@ export const Navigation: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {splitModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-xl bg-[#111113] border border-zinc-800/90 p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Split className="w-4 h-4 text-emerald-400" />
+                <h3 className="text-sm font-semibold text-zinc-100">Domain Split-Tunneling</h3>
+              </div>
+              <button
+                onClick={() => setSplitModalOpen(false)}
+                className="text-zinc-500 hover:text-zinc-200 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-zinc-400">
+              Domains listed here bypass the VPN and connect directly. Reconnect after saving to apply.
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => addBypassPreset(['*.ma'])}
+                className="px-2 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] text-zinc-300 cursor-pointer"
+              >
+                + Morocco (*.ma)
+              </button>
+              <button
+                type="button"
+                onClick={() => addBypassPreset(['*.windowsupdate.com', '*.update.microsoft.com', '*.delivery.mp.microsoft.com'])}
+                className="px-2 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] text-zinc-300 cursor-pointer"
+              >
+                + Windows Update
+              </button>
+              <button
+                type="button"
+                onClick={() => addBypassPreset(['*.steamcontent.com', '*.steampowered.com', '*.epicgames.com'])}
+                className="px-2 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] text-zinc-300 cursor-pointer"
+              >
+                + Steam / Epic
+              </button>
+            </div>
+            <textarea
+              rows={5}
+              value={bypassText}
+              onChange={(e) => setBypassText(e.target.value)}
+              placeholder="e.g.&#10;*.ma&#10;*.steamcontent.com"
+              className="w-full bg-[#09090B] border border-zinc-800 rounded-lg p-2.5 text-xs font-mono text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-zinc-600"
+            />
+            <div className="flex items-center justify-between pt-1">
+              <button
+                type="button"
+                onClick={() => setBypassText('')}
+                className="text-xs text-zinc-500 hover:text-zinc-300 cursor-pointer"
+              >
+                Clear all
+              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSplitModalOpen(false)}
+                  className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-xs text-zinc-300 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveBypass}
+                  className="px-3 py-1.5 rounded-lg bg-zinc-100 hover:bg-white text-xs font-medium text-zinc-950 cursor-pointer"
+                >
+                  Save Rules
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </aside>
   );
 };

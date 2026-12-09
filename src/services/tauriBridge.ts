@@ -174,6 +174,27 @@ export class TauriBridge {
     }
   }
 
+  // --- Split Tunneling (Bypass Domains) ---
+
+  static async getBypassDomains(): Promise<string[]> {
+    if (this.checkIsTauri()) {
+      return await invoke<string[]>('get_bypass_domains');
+    }
+    try {
+      return JSON.parse(localStorage.getItem('nejmax_bypass_domains') || '[]');
+    } catch {
+      return [];
+    }
+  }
+
+  static async setBypassDomains(domains: string[]): Promise<void> {
+    if (this.checkIsTauri()) {
+      await invoke('set_bypass_domains', { domains });
+    } else {
+      localStorage.setItem('nejmax_bypass_domains', JSON.stringify(domains));
+    }
+  }
+
   // --- Real-time Listeners ---
 
   static async onSpeedUpdate(callback: (data: { upload_bytes: number; download_bytes: number }) => void): Promise<UnlistenFn> {

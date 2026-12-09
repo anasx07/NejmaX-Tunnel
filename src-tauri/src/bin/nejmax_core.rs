@@ -43,6 +43,26 @@ struct CoreConfig {
     socks_port: u16,
     #[serde(default)]
     tun: bool,
+    #[serde(default)]
+    bypass_domains: Vec<String>,
+}
+
+fn should_bypass_domain(host: &str, rules: &[String]) -> bool {
+    if rules.is_empty() {
+        return false;
+    }
+    let h = host.trim().to_ascii_lowercase();
+    for raw in rules {
+        let r = raw.trim().to_ascii_lowercase();
+        let r = r.trim_start_matches("*.").trim_start_matches('.');
+        if r.is_empty() {
+            continue;
+        }
+        if h == r || h.ends_with(&format!(".{}", r)) {
+            return true;
+        }
+    }
+    false
 }
 
 fn default_path() -> String {
@@ -234,7 +254,7 @@ async fn dial_vless_ws(
 
 async fn relay_vless_stream<S>(
     state: Arc<SharedState>,
-    client: S,
+    mut client: S,
     target_host: String,
     target_port: u16,
     initial_payload: Vec<u8>,
@@ -242,6 +262,26 @@ async fn relay_vless_stream<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    // Domain Split-Tunneling: bypass VLESS/Cloudflare and connect directly
+    if should_bypass_domain(&target_host, &state.cfg.bypass_domains) {
+        let mut direct = tokio::time::timeout(
+            Duration::from_secs(10),
+            TcpStream::connect((target_host.as_str(), target_port)),
+        )
+        .await
+        .map_err(|_| format!("Direct bypass timeout to {}:{}", target_host, target_port))?
+        .map_err(|e| format!("Direct bypass error to {}:{}: {}", target_host, target_port, e))?;
+        let _ = direct.set_nodelay(true);
+        if !initial_payload.is_empty() {
+            direct
+                .write_all(&initial_payload)
+                .await
+                .map_err(|e| format!("Direct bypass write error: {}", e))?;
+        }
+        let _ = tokio::io::copy_bidirectional(&mut client, &mut direct).await;
+        return Ok(());
+    }
+
     let (mut client_read, mut client_write) = tokio::io::split(client);
     let mut buf = vec![0u8; 32768];
 

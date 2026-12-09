@@ -528,6 +528,16 @@ pub async fn import_config(
     Ok(new_profile)
 }
 
+#[tauri::command]
+pub fn get_bypass_domains() -> Vec<String> {
+    crate::profile::ProfileManager::load_bypass_domains()
+}
+
+#[tauri::command]
+pub fn set_bypass_domains(domains: Vec<String>) -> Result<(), String> {
+    crate::profile::ProfileManager::save_bypass_domains(&domains)
+}
+
 fn parse_uri_to_profile(raw: &str) -> Result<Profile, String> {
     use url::Url;
     let url = Url::parse(raw).map_err(|e| format!("Invalid URL: {}", e))?;

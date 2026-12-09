@@ -100,6 +100,8 @@ pub fn run() {
             commands::install_update_and_restart,
             commands::get_auto_start,
             commands::set_auto_start,
+            commands::get_bypass_domains,
+            commands::set_bypass_domains,
             commands::test_ping,
             commands::start_scan,
             commands::scan_ips,
