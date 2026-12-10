@@ -212,9 +212,27 @@ pub async fn install_update_and_restart(
     app: AppHandle,
     installer_path: String,
 ) -> Result<(), String> {
-    std::process::Command::new(&installer_path)
-        .spawn()
-        .map_err(|e| format!("Failed to launch updater: {}", e))?;
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let escaped = installer_path.replace('\'', "''");
+        std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                &format!("Start-Process -FilePath '{}' -Verb RunAs", escaped),
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Failed to launch elevated updater: {}", e))?;
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::process::Command::new(&installer_path)
+            .spawn()
+            .map_err(|e| format!("Failed to launch updater: {}", e))?;
+    }
     app.exit(0);
     Ok(())
 }
