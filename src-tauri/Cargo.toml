@@ -1,6 +1,6 @@
 [package]
 name = "pc_tunnel_app"
-version = "0.1.0"
+version = "0.1.1"
 default-run = "pc_tunnel_app"
 description = "Universal PC Tunnel Client - Morocco *6 & Cloudflare"
 authors = ["NPV Tunnel Team"]
