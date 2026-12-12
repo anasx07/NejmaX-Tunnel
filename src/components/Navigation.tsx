@@ -352,7 +352,7 @@ export const Navigation: React.FC = () => {
         )}
 
         <div className="flex items-center justify-between px-2 pt-1 text-[11px] text-zinc-600 font-mono">
-          <span>v0.1.1</span>
+          <span>v0.1.2</span>
           <button
             onClick={() => runUpdateCheck(false)}
             disabled={checkingUpdate || downloadingUpdate}
