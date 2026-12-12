@@ -390,7 +390,10 @@ impl ProfileManager {
             "http_port": 10809,
             "socks_port": 10808,
             "tun": mode == TunnelMode::Tun,
-            "bypass_domains": Self::load_bypass_domains()
+            "bypass_domains": Self::load_bypass_domains(),
+            "security": profile.security,
+            "pbk": profile.pbk.clone().unwrap_or_default(),
+            "sid": profile.sid.clone().unwrap_or_default()
         })
     }
 

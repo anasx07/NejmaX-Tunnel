@@ -43,18 +43,15 @@ pub async fn connect(
             (ip, port, custom_json, false)
         } else if let Ok(profile) = serde_json::from_value::<Profile>(v.clone()) {
             let mode = state.controller.get_mode();
-            let is_reality = profile.security.eq_ignore_ascii_case("reality");
-            let use_nejmax_core = profile.protocol.eq_ignore_ascii_case("vless") && !is_reality;
+            let use_nejmax_core = profile.protocol.eq_ignore_ascii_case("vless");
             let runtime_val = if use_nejmax_core {
                 ProfileManager::to_nejmax_core_config(&profile, mode)
-            } else if is_reality {
-                ProfileManager::to_xray_runtime_config(&profile)
             } else {
                 ProfileManager::to_singbox_runtime_config(&profile, mode)
             };
             let runtime_str = serde_json::to_string(&runtime_val)
                 .map_err(|e| format!("Serialization error: {}", e))?;
-            (Some(profile.server), Some(profile.port), runtime_str, is_reality)
+            (Some(profile.server), Some(profile.port), runtime_str, false)
         } else {
             return Err("Config JSON is neither a valid runtime config nor a Profile object".to_string());
         }
@@ -69,19 +66,16 @@ pub async fn connect(
         };
 
         let mode = state.controller.get_mode();
-        let is_reality = target_profile.security.eq_ignore_ascii_case("reality");
-        let use_nejmax_core = target_profile.protocol.eq_ignore_ascii_case("vless") && !is_reality;
+        let use_nejmax_core = target_profile.protocol.eq_ignore_ascii_case("vless");
         let runtime_val = if use_nejmax_core {
             ProfileManager::to_nejmax_core_config(&target_profile, mode)
-        } else if is_reality {
-            ProfileManager::to_xray_runtime_config(&target_profile)
         } else {
             ProfileManager::to_singbox_runtime_config(&target_profile, mode)
         };
         let runtime_str = serde_json::to_string(&runtime_val)
             .map_err(|e| format!("Serialization error: {}", e))?;
 
-        (Some(target_profile.server), Some(target_profile.port), runtime_str, is_reality)
+        (Some(target_profile.server), Some(target_profile.port), runtime_str, false)
     };
 
     state.controller.connect(

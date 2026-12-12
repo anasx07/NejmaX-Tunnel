@@ -70,6 +70,9 @@ sha2 = "0.10"
 hmac = "0.12"
 hkdf = "0.12"
 pbkdf2 = "0.12"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+aes-gcm = "0.10"
+rand = "0.8"
 
 [profile.release]
 codegen-units = 1
