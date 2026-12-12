@@ -88,7 +88,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({ isOpen, onClose }) => 
         </button>
 
         <div className="flex items-center gap-2.5 mb-2">
-          <div className="p-2 rounded-xl bg-zinc-800/80 text-zinc-300 border border-cyan-500/20">
+          <div className="p-2 rounded-xl bg-zinc-800/80 text-zinc-300 border border-zinc-700">
             <Upload className="w-5 h-5" />
           </div>
           <div>
@@ -114,8 +114,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({ isOpen, onClose }) => 
           onClick={() => fileInputRef.current?.click()}
           className={`border-2 border-dashed rounded-xl p-6 text-center cursor-pointer transition-all duration-200 mb-4 ${
             isDragging
-              ? 'border-cyan-400 bg-cyan-950/20 scale-[0.99]'
-              : 'border-zinc-800/90/80 hover:border-slate-600 bg-[#09090B]/40 hover:bg-slate-850/40'
+              ? 'border-zinc-500 bg-zinc-900/60 scale-[0.99]'
+              : 'border-zinc-800/90 hover:border-zinc-700 bg-[#09090B]/40 hover:bg-zinc-900/40'
           }`}
         >
           <input
@@ -145,7 +145,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({ isOpen, onClose }) => 
             onChange={(e) => setInputText(e.target.value)}
             placeholder="Paste vless://, vmess://, trojan://, ss://, darktunnel:// or falcontunnel:// link here..."
             rows={3}
-            className="w-full bg-[#09090B] border border-zinc-800/90/80 rounded-xl p-3 text-xs font-mono text-zinc-200 placeholder-slate-600 focus:outline-none focus:border-zinc-600"
+            className="w-full bg-[#09090B] border border-zinc-800/90 rounded-xl p-3 text-xs font-mono text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-zinc-600"
           />
         </div>
 
@@ -159,7 +159,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({ isOpen, onClose }) => 
                 'vless://00000000-0000-0000-0000-000000000000@104.18.23.45:443?encryption=none&security=tls&sni=vpn.example.com&type=ws&path=%2F#Orange%20Cloudflare%20Star6'
               )
             }
-            className="text-[10px] px-2 py-0.5 rounded bg-zinc-900 hover:bg-slate-750 text-cyan-300 border border-zinc-800/90"
+            className="text-[10px] px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800/90"
           >
             Orange *6 VLESS
           </button>
@@ -170,7 +170,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({ isOpen, onClose }) => 
                 'trojan://pass123@172.67.182.20:443?security=tls&sni=instagram.com#IAM%20Trojan%20Social'
               )
             }
-            className="text-[10px] px-2 py-0.5 rounded bg-zinc-900 hover:bg-slate-750 text-indigo-300 border border-zinc-800/90"
+            className="text-[10px] px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800/90"
           >
             IAM *6 Trojan
           </button>
@@ -180,14 +180,14 @@ export const ImportModal: React.FC<ImportModalProps> = ({ isOpen, onClose }) => 
           <button
             onClick={() => handleImport()}
             disabled={isLoading}
-            className="flex-1 py-2.5 px-4 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-bold text-xs shadow-lg shadow-cyan-950/50 flex items-center justify-center gap-2 cursor-pointer transition disabled:opacity-50"
+            className="flex-1 py-2.5 px-4 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition disabled:opacity-50"
           >
             {isLoading ? <Upload className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
             <span>{isLoading ? 'Parsing Config...' : 'Import Configuration'}</span>
           </button>
           <button
             onClick={onClose}
-            className="py-2.5 px-4 rounded-xl bg-zinc-900 hover:bg-slate-750 text-zinc-300 font-semibold text-xs cursor-pointer transition"
+            className="py-2.5 px-4 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-300 font-semibold text-xs cursor-pointer transition"
           >
             Cancel
           </button>

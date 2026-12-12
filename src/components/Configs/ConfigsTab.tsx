@@ -111,7 +111,7 @@ export const ConfigsTab: React.FC = () => {
               onClick={() => setSelectedProtocol(proto)}
               className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition uppercase cursor-pointer ${
                 selectedProtocol === proto
-                  ? 'bg-zinc-800 text-cyan-300 border border-zinc-600 font-bold'
+                  ? 'bg-zinc-800 text-zinc-100 border border-zinc-600 font-bold'
                   : 'bg-zinc-900/40 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
               }`}
             >
@@ -119,7 +119,7 @@ export const ConfigsTab: React.FC = () => {
             </button>
           ))}
 
-          <span className="text-slate-600 mx-1">|</span>
+          <span className="text-zinc-600 mx-1">|</span>
 
           <span className="text-[11px] font-semibold text-zinc-400 mr-1">Operator:</span>
           {operators.map((op) => (
@@ -142,7 +142,7 @@ export const ConfigsTab: React.FC = () => {
       <div className="flex flex-col gap-2.5">
         {filteredProfiles.length === 0 ? (
           <div className="text-center py-12 rounded-2xl bg-[#111113]/30 border border-zinc-800/90/60">
-            <Server className="w-10 h-10 text-slate-600 mx-auto mb-2" />
+            <Server className="w-10 h-10 text-zinc-600 mx-auto mb-2" />
             <p className="text-sm font-semibold text-zinc-400">No profiles matched your filter</p>
             <p className="text-xs text-zinc-500 mt-1">Try clearing search or import a new file</p>
           </div>

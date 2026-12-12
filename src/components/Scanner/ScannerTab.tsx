@@ -339,7 +339,7 @@ export const ScannerTab: React.FC = () => {
               rows={4}
               value={customTargets}
               onChange={(e) => setCustomTargets(e.target.value)}
-              className="w-full bg-[#09090B] border border-zinc-800/90/80 rounded-xl p-3 text-xs font-mono text-zinc-200 placeholder-slate-600 focus:outline-none focus:border-zinc-600"
+              className="w-full bg-[#09090B] border border-zinc-800/90 rounded-xl p-3 text-xs font-mono text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-zinc-600"
               placeholder="e.g. 104.18.23.45&#10;vpn.example.com"
             />
           </div>
@@ -352,7 +352,7 @@ export const ScannerTab: React.FC = () => {
               <select
                 value={targetPort}
                 onChange={(e) => setTargetPort(parseInt(e.target.value, 10))}
-                className="w-full bg-[#09090B] border border-zinc-800/90/80 rounded-xl p-2.5 text-xs font-mono text-zinc-200 focus:outline-none focus:border-zinc-600"
+                className="w-full bg-[#09090B] border border-zinc-800/90 rounded-xl p-2.5 text-xs font-mono text-zinc-200 focus:outline-none focus:border-zinc-600"
               >
                 <option value={443}>443 (HTTPS / TLS)</option>
                 <option value={80}>80 (HTTP Direct)</option>
@@ -362,7 +362,7 @@ export const ScannerTab: React.FC = () => {
               </select>
             </div>
 
-            <div className="p-3 rounded-xl bg-[#09090B]/50 border border-zinc-800/90/60 text-xs">
+            <div className="p-3 rounded-xl bg-[#09090B]/50 border border-zinc-800/60 text-xs">
               <span className="text-zinc-400 block mb-1 font-semibold">Stats:</span>
               <div className="flex justify-between text-zinc-300 font-mono">
                 <span>Alive:</span>
