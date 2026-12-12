@@ -52,7 +52,7 @@ export const QrCodeModal: React.FC<QrCodeModalProps> = ({ profile, onClose }) =>
         <div className="flex gap-2">
           <button
             onClick={handleCopy}
-            className="flex-1 py-2 px-3 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-xs flex items-center justify-center gap-2 transition cursor-pointer"
+            className="flex-1 py-2 px-3 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-semibold text-xs flex items-center justify-center gap-2 transition cursor-pointer"
           >
             {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
             <span>{copied ? 'Copied to Clipboard!' : 'Copy Config URI'}</span>

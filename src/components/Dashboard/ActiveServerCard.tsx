@@ -57,12 +57,12 @@ export const ActiveServerCard: React.FC = () => {
       case 'Inwi':
         return 'bg-purple-500/10 text-purple-400 border-purple-500/30';
       default:
-        return 'bg-slate-700/30 text-zinc-300 border-slate-600/30';
+        return 'bg-zinc-800/40 text-zinc-300 border-zinc-700/50';
     }
   };
 
   return (
-    <div className="w-full max-w-xl mx-auto rounded-2xl bg-gradient-to-b from-slate-900/90 to-slate-950/90 border border-zinc-800/90 p-4 shadow-xl">
+    <div className="w-full max-w-xl mx-auto rounded-2xl bg-[#111113] border border-zinc-800/90 p-4">
       <div className="flex items-center justify-between pb-3 border-b border-zinc-800/90">
         <div className="flex items-center gap-3">
           <div className="p-2.5 rounded-xl bg-zinc-800/80 border border-cyan-500/20 text-zinc-300">

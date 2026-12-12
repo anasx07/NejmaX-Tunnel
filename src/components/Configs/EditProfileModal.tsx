@@ -87,13 +87,13 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-800/90 bg-[#111113] sticky top-0 z-10 backdrop-blur-sm">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-zinc-800/80 border border-cyan-500/20 text-zinc-300">
+            <div className="p-2 rounded-xl bg-zinc-800/80 border border-zinc-700 text-zinc-200">
               <Server className="w-5 h-5" />
             </div>
             <div>
               <h3 className="text-base font-bold text-zinc-100 flex items-center gap-2">
                 <span>Edit Configuration</span>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-zinc-800 text-cyan-300 border border-zinc-600 uppercase">
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-200 border border-zinc-700 uppercase">
                   {formData.protocol || 'VLESS'}
                 </span>
               </h3>
@@ -157,7 +157,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
                 value={formData.name || ''}
                 onChange={(e) => handleChange('name', e.target.value)}
                 placeholder="e.g. Orange *6 Reality"
-                className="w-full bg-[#09090B] border border-zinc-800/90 rounded-xl px-3 py-2 text-zinc-100 placeholder-slate-600 focus:outline-none focus:border-cyan-500"
+                className="w-full bg-[#09090B] border border-zinc-800/90 rounded-xl px-3 py-2 text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-zinc-500"
                 required
               />
             </div>
@@ -168,7 +168,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
               <select
                 value={formData.operatorTag || 'Global'}
                 onChange={(e) => handleChange('operatorTag', e.target.value)}
-                className="w-full bg-[#09090B] border border-zinc-800/90 rounded-xl px-3 py-2 text-zinc-100 focus:outline-none focus:border-cyan-500"
+                className="w-full bg-[#09090B] border border-zinc-800/90 rounded-xl px-3 py-2 text-zinc-100 focus:outline-none focus:border-zinc-500"
               >
                 <option value="Orange">Orange (*6)</option>
                 <option value="IAM">IAM (*6)</option>
@@ -189,7 +189,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
                 value={formData.server || ''}
                 onChange={(e) => handleChange('server', e.target.value)}
                 placeholder="e.g. 104.18.37.127 or 216.239.38.126"
-                className="w-full bg-[#09090B] border border-zinc-800/90 rounded-xl px-3 py-2 text-zinc-100 font-mono placeholder-slate-600 focus:outline-none focus:border-cyan-500"
+                className="w-full bg-[#09090B] border border-zinc-800/90 rounded-xl px-3 py-2 text-zinc-100 font-mono placeholder-zinc-600 focus:outline-none focus:border-zinc-500"
                 required
               />
             </div>
@@ -199,7 +199,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
                 type="number"
                 value={formData.port || 443}
                 onChange={(e) => handleChange('port', e.target.value)}
-                className="w-full bg-[#09090B] border border-zinc-800/90 rounded-xl px-3 py-2 text-zinc-100 font-mono focus:outline-none focus:border-cyan-500"
+                className="w-full bg-[#09090B] border border-zinc-800/90 rounded-xl px-3 py-2 text-zinc-100 font-mono focus:outline-none focus:border-zinc-500"
                 required
               />
             </div>
@@ -216,7 +216,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
                 value={formData.sni || ''}
                 onChange={(e) => handleChange('sni', e.target.value)}
                 placeholder="e.g. www.instagram.com, vpn.example.com"
-                className="w-full bg-[#09090B] border border-zinc-800/90 rounded-xl px-3 py-2 text-zinc-100 font-mono placeholder-slate-600 focus:outline-none focus:border-cyan-500"
+                className="w-full bg-[#09090B] border border-zinc-800/90 rounded-xl px-3 py-2 text-zinc-100 font-mono placeholder-zinc-600 focus:outline-none focus:border-zinc-500"
               />
             </div>
             <div>
@@ -226,7 +226,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
               <select
                 value={formData.security || 'tls'}
                 onChange={(e) => handleChange('security', e.target.value)}
-                className="w-full bg-[#09090B] border border-zinc-800/90 rounded-xl px-3 py-2 text-zinc-100 focus:outline-none focus:border-cyan-500"
+                className="w-full bg-[#09090B] border border-zinc-800/90 rounded-xl px-3 py-2 text-zinc-100 focus:outline-none focus:border-zinc-500"
               >
                 <option value="tls">Standard TLS (Cloudflare / GCP)</option>
                 <option value="reality">VLESS Reality (Meta / Direct)</option>
@@ -248,7 +248,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
                 handleChange('password', e.target.value);
               }}
               placeholder="e.g. e7c65306-03c6-43e9-a78b-30ebc25d8481"
-              className="w-full bg-[#09090B] border border-zinc-800/90 rounded-xl px-3 py-2 text-zinc-100 font-mono placeholder-slate-600 focus:outline-none focus:border-cyan-500"
+              className="w-full bg-[#09090B] border border-zinc-800/90 rounded-xl px-3 py-2 text-zinc-100 font-mono placeholder-zinc-600 focus:outline-none focus:border-zinc-500"
             />
           </div>
 
@@ -263,7 +263,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
                 value={formData.path || ''}
                 onChange={(e) => handleChange('path', e.target.value)}
                 placeholder="e.g. /orange-vless or /vless"
-                className="w-full bg-[#09090B] border border-zinc-800/90 rounded-xl px-3 py-2 text-zinc-100 font-mono placeholder-slate-600 focus:outline-none focus:border-cyan-500"
+                className="w-full bg-[#09090B] border border-zinc-800/90 rounded-xl px-3 py-2 text-zinc-100 font-mono placeholder-zinc-600 focus:outline-none focus:border-zinc-500"
               />
             </div>
             <div>
@@ -271,7 +271,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
               <select
                 value={formData.transport || 'ws'}
                 onChange={(e) => handleChange('transport', e.target.value)}
-                className="w-full bg-[#09090B] border border-zinc-800/90 rounded-xl px-3 py-2 text-zinc-100 focus:outline-none focus:border-cyan-500"
+                className="w-full bg-[#09090B] border border-zinc-800/90 rounded-xl px-3 py-2 text-zinc-100 focus:outline-none focus:border-zinc-500"
               >
                 <option value="ws">WebSocket (WS)</option>
                 <option value="tcp">TCP (Direct / Reality)</option>
