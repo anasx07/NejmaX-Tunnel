@@ -4,6 +4,9 @@
 //!   - SOCKS5 Proxy (127.0.0.1:10808)
 //!   - Full PC TUN Mode via Wintun + netstack-smoltcp (TCP + UDP/DNS)
 
+#[path = "core_mods/reality.rs"]
+mod reality;
+
 use std::collections::{HashMap, VecDeque};
 use std::env;
 use std::fs;
@@ -45,6 +48,18 @@ struct CoreConfig {
     tun: bool,
     #[serde(default)]
     bypass_domains: Vec<String>,
+    #[serde(default)]
+    security: String,
+    #[serde(default)]
+    pbk: String,
+    #[serde(default)]
+    sid: String,
+}
+
+impl CoreConfig {
+    fn is_reality(&self) -> bool {
+        self.security.eq_ignore_ascii_case("reality") && !self.pbk.is_empty()
+    }
 }
 
 fn should_bypass_domain(host: &str, rules: &[String]) -> bool {
@@ -303,6 +318,70 @@ where
         target_port,
         &first_payload,
     );
+
+    // Native Pure-Rust VLESS Reality transport (direct TCP + TLS 1.3 REALITY, zero Cloudflare hop!)
+    if state.cfg.is_reality() {
+        let remote_addr = format!("{}:{}", state.cfg.server, state.cfg.port);
+        let tcp = tokio::time::timeout(Duration::from_secs(10), TcpStream::connect(&remote_addr))
+            .await
+            .map_err(|_| format!("Reality TCP timeout to {}", remote_addr))?
+            .map_err(|e| format!("Reality TCP error to {}: {}", remote_addr, e))?;
+        let _ = tcp.set_nodelay(true);
+        let sni = if !state.cfg.sni.is_empty() {
+            state.cfg.sni.as_str()
+        } else {
+            "www.instagram.com"
+        };
+        let mut rstream = tokio::time::timeout(
+            Duration::from_secs(10),
+            reality::RealityStream::connect(tcp, sni, &state.cfg.pbk, &state.cfg.sid),
+        )
+        .await
+        .map_err(|_| "Reality TLS handshake timeout".to_string())??;
+
+        rstream.write_app_data(&header).await?;
+
+        let mut vless_resp_parsed = false;
+        let mut cbuf = vec![0u8; 32768];
+        loop {
+            tokio::select! {
+                res = client_read.read(&mut cbuf) => {
+                    match res {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            if rstream.write_app_data(&cbuf[..n]).await.is_err() {
+                                break;
+                            }
+                        }
+                    }
+                }
+                res = rstream.read_app_data() => {
+                    match res {
+                        Ok(Some(data)) => {
+                            if data.is_empty() { continue; }
+                            let payload = if !vless_resp_parsed {
+                                vless_resp_parsed = true;
+                                if data.len() >= 2 {
+                                    let addon_len = data[1] as usize;
+                                    let hdr_len = 2 + addon_len;
+                                    if data.len() > hdr_len { &data[hdr_len..] } else { &[] }
+                                } else {
+                                    &[]
+                                }
+                            } else {
+                                &data[..]
+                            };
+                            if !payload.is_empty() && client_write.write_all(payload).await.is_err() {
+                                break;
+                            }
+                        }
+                        Ok(None) | Err(_) => break,
+                    }
+                }
+            }
+        }
+        return Ok(());
+    }
 
     let (ws_stream, sent_early) = connect_vless_ws(&state, Some(&header)).await?;
     let (mut ws_write, mut ws_read) = ws_stream.split();
@@ -1066,48 +1145,50 @@ async fn main() {
         }
     }
 
-    // Background WebSocket Pre-Warming Pool (keeps 4 fresh TLS+WS connections ready for 0ms handshakes)
-    let pool_state = state.clone();
-    tokio::spawn(async move {
-        loop {
-            // Evict expired connections and check how many we need
-            let needed = {
-                let mut pool = pool_state.ws_pool.lock().await;
-                pool.retain(|item| item.created_at.elapsed().as_secs() < WS_POOL_MAX_AGE_SECS);
-                WS_POOL_SIZE.saturating_sub(pool.len())
-            };
+    // Background WebSocket Pre-Warming Pool (only for WS-TLS mode; Reality dials directly)
+    if !cfg.is_reality() {
+        let pool_state = state.clone();
+        tokio::spawn(async move {
+            loop {
+                // Evict expired connections and check how many we need
+                let needed = {
+                    let mut pool = pool_state.ws_pool.lock().await;
+                    pool.retain(|item| item.created_at.elapsed().as_secs() < WS_POOL_MAX_AGE_SECS);
+                    WS_POOL_SIZE.saturating_sub(pool.len())
+                };
 
-            if needed > 0 {
-                let mut had_error = false;
-                for _ in 0..needed {
-                    match dial_vless_ws(&pool_state, None).await {
-                        Ok((ws, _)) => {
-                            let mut pool = pool_state.ws_pool.lock().await;
-                            if pool.len() < WS_POOL_SIZE {
-                                pool.push_back(PooledWs {
-                                    stream: ws,
-                                    created_at: Instant::now(),
-                                });
+                if needed > 0 {
+                    let mut had_error = false;
+                    for _ in 0..needed {
+                        match dial_vless_ws(&pool_state, None).await {
+                            Ok((ws, _)) => {
+                                let mut pool = pool_state.ws_pool.lock().await;
+                                if pool.len() < WS_POOL_SIZE {
+                                    pool.push_back(PooledWs {
+                                        stream: ws,
+                                        created_at: Instant::now(),
+                                    });
+                                }
+                            }
+                            Err(_) => {
+                                had_error = true;
+                                break;
                             }
                         }
-                        Err(_) => {
-                            had_error = true;
-                            break;
-                        }
+                    }
+                    if had_error {
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                        continue;
                     }
                 }
-                if had_error {
-                    tokio::time::sleep(Duration::from_secs(2)).await;
-                    continue;
+
+                tokio::select! {
+                    _ = pool_state.pool_notify.notified() => {}
+                    _ = tokio::time::sleep(Duration::from_secs(5)) => {}
                 }
             }
-
-            tokio::select! {
-                _ = pool_state.pool_notify.notified() => {}
-                _ = tokio::time::sleep(Duration::from_secs(5)) => {}
-            }
-        }
-    });
+        });
+    }
 
     let http_addr = format!("127.0.0.1:{}", cfg.http_port);
     let socks_addr = format!("127.0.0.1:{}", cfg.socks_port);
