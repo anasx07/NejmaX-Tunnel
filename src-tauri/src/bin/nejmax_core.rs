@@ -80,6 +80,76 @@ fn should_bypass_domain(host: &str, rules: &[String]) -> bool {
     false
 }
 
+/// Sniff TLS ClientHello SNI or plain HTTP Host header from the first TCP payload
+/// so Domain Split-Tunneling works in Full PC TUN Mode (where target_host is a raw IP).
+fn extract_sniffed_host(payload: &[u8]) -> Option<String> {
+    if payload.len() < 16 {
+        return None;
+    }
+    // 1. TLS ClientHello (Record 0x16, Handshake 0x01)
+    if payload[0] == 0x16 && payload[5] == 0x01 {
+        let mut pos = 5 + 4 + 2 + 32; // record(5) + hs_hdr(4) + version(2) + random(32)
+        if pos >= payload.len() {
+            return None;
+        }
+        let sid_len = payload[pos] as usize;
+        pos += 1 + sid_len;
+        if pos + 2 > payload.len() {
+            return None;
+        }
+        let cs_len = u16::from_be_bytes([payload[pos], payload[pos + 1]]) as usize;
+        pos += 2 + cs_len;
+        if pos + 1 > payload.len() {
+            return None;
+        }
+        let comp_len = payload[pos] as usize;
+        pos += 1 + comp_len;
+        if pos + 2 > payload.len() {
+            return None;
+        }
+        let ext_len = u16::from_be_bytes([payload[pos], payload[pos + 1]]) as usize;
+        pos += 2;
+        let end = (pos + ext_len).min(payload.len());
+        while pos + 4 <= end {
+            let ext_type = u16::from_be_bytes([payload[pos], payload[pos + 1]]);
+            let len = u16::from_be_bytes([payload[pos + 2], payload[pos + 3]]) as usize;
+            pos += 4;
+            if pos + len > end {
+                break;
+            }
+            if ext_type == 0x0000 && len >= 5 {
+                // server_name list: list_len(2) + name_type(1=host_name) + name_len(2) + name
+                let name_type = payload[pos + 2];
+                let name_len = u16::from_be_bytes([payload[pos + 3], payload[pos + 4]]) as usize;
+                if name_type == 0x00 && pos + 5 + name_len <= end {
+                    if let Ok(sni) = std::str::from_utf8(&payload[pos + 5..pos + 5 + name_len]) {
+                        return Some(sni.to_string());
+                    }
+                }
+            }
+            pos += len;
+        }
+        return None;
+    }
+
+    // 2. Plain HTTP Host header
+    let head = std::str::from_utf8(&payload[..payload.len().min(1024)]).ok()?;
+    for line in head.lines().skip(1) {
+        if line.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("host") {
+                let host = v.trim().split(':').next().unwrap_or("").trim();
+                if !host.is_empty() {
+                    return Some(host.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
 fn default_path() -> String {
     "/vless".to_string()
 }
@@ -269,7 +339,7 @@ async fn dial_vless_ws(
 
 async fn relay_vless_stream<S>(
     state: Arc<SharedState>,
-    mut client: S,
+    client: S,
     target_host: String,
     target_port: u16,
     initial_payload: Vec<u8>,
@@ -277,31 +347,11 @@ async fn relay_vless_stream<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    // Domain Split-Tunneling: bypass VLESS/Cloudflare and connect directly
-    if should_bypass_domain(&target_host, &state.cfg.bypass_domains) {
-        let mut direct = tokio::time::timeout(
-            Duration::from_secs(10),
-            TcpStream::connect((target_host.as_str(), target_port)),
-        )
-        .await
-        .map_err(|_| format!("Direct bypass timeout to {}:{}", target_host, target_port))?
-        .map_err(|e| format!("Direct bypass error to {}:{}: {}", target_host, target_port, e))?;
-        let _ = direct.set_nodelay(true);
-        if !initial_payload.is_empty() {
-            direct
-                .write_all(&initial_payload)
-                .await
-                .map_err(|e| format!("Direct bypass write error: {}", e))?;
-        }
-        let _ = tokio::io::copy_bidirectional(&mut client, &mut direct).await;
-        return Ok(());
-    }
-
     let (mut client_read, mut client_write) = tokio::io::split(client);
     let mut buf = vec![0u8; 32768];
 
     // First-packet piggybacking: grab the client's first chunk (e.g. TLS ClientHello)
-    // and send it in the same WebSocket frame as the VLESS header (saves 1 full RTT!).
+    // and use it both for SNI/Host split-tunneling sniffing AND VLESS piggybacking!
     let first_payload = if !initial_payload.is_empty() {
         initial_payload
     } else {
@@ -310,6 +360,49 @@ where
             _ => Vec::new(),
         }
     };
+
+    // Domain Split-Tunneling (works in BOTH Proxy mode and TUN mode via TLS SNI / HTTP Host sniffing)
+    let sniffed_host = extract_sniffed_host(&first_payload);
+    let bypass = should_bypass_domain(&target_host, &state.cfg.bypass_domains)
+        || sniffed_host
+            .as_deref()
+            .map(|h| should_bypass_domain(h, &state.cfg.bypass_domains))
+            .unwrap_or(false);
+
+    if bypass {
+        // In TUN mode, add a /32 bypass route for the target IP via the physical gateway to prevent TUN loops
+        if state.cfg.tun && target_host.parse::<Ipv4Addr>().is_ok() {
+            let ip_clone = target_host.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Some(gw) = get_default_gateway() {
+                    let _ = Command::new("route")
+                        .args(["add", &ip_clone, "mask", "255.255.255.255", &gw, "metric", "1"])
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .output();
+                }
+            })
+            .await;
+        }
+        let mut direct = tokio::time::timeout(
+            Duration::from_secs(10),
+            TcpStream::connect((target_host.as_str(), target_port)),
+        )
+        .await
+        .map_err(|_| format!("Direct bypass timeout to {}:{}", target_host, target_port))?
+        .map_err(|e| format!("Direct bypass error to {}:{}: {}", target_host, target_port, e))?;
+        let _ = direct.set_nodelay(true);
+        if !first_payload.is_empty() {
+            direct
+                .write_all(&first_payload)
+                .await
+                .map_err(|e| format!("Direct bypass write error: {}", e))?;
+        }
+        let (mut d_read, mut d_write) = direct.into_split();
+        let c2s = tokio::io::copy(&mut client_read, &mut d_write);
+        let s2c = tokio::io::copy(&mut d_read, &mut client_write);
+        let _ = tokio::join!(c2s, s2c);
+        return Ok(());
+    }
 
     let header = build_vless_header(
         &state.uuid_bytes,
