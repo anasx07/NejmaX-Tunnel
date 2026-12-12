@@ -38,4 +38,7 @@ jobs:
 
       - name: Check Rust workspace & binaries
         working-directory: src-tauri
-        run: cargo check --all-targets
+        run: |
+          New-Item -ItemType Directory -Force bin | Out-Null
+          New-Item -ItemType File -Force bin\.placeholder | Out-Null
+          cargo check --all-targets
