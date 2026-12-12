@@ -9,8 +9,14 @@ use serde::Deserialize;
 use serde_json::json;
 
 const SERVICE_ADDR: &str = "127.0.0.1:47891";
-const IPC_TOKEN: &str = "NEJMAX_IPC_V1_9F4A2C8E7B1D6053";
+const IPC_TOKEN_PATH: &str = r"C:\ProgramData\NejmaX\ipc.token";
 const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+fn load_ipc_token() -> Result<String, String> {
+    std::fs::read_to_string(IPC_TOKEN_PATH)
+        .map(|s| s.trim().to_string())
+        .map_err(|e| format!("Failed to read service IPC token: {}", e))
+}
 
 #[derive(Deserialize)]
 struct ServiceResponse {
@@ -22,8 +28,9 @@ struct ServiceResponse {
 }
 
 fn send_request(mut payload: serde_json::Value, timeout_ms: u64) -> Result<ServiceResponse, String> {
+    let token = load_ipc_token()?;
     if let Some(obj) = payload.as_object_mut() {
-        obj.insert("token".to_string(), json!(IPC_TOKEN));
+        obj.insert("token".to_string(), json!(token));
     }
     let addr: SocketAddr = SERVICE_ADDR.parse().map_err(|e| format!("{}", e))?;
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(timeout_ms))
