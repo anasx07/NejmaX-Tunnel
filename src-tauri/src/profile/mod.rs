@@ -391,6 +391,7 @@ impl ProfileManager {
             "socks_port": 10808,
             "tun": mode == TunnelMode::Tun,
             "bypass_domains": Self::load_bypass_domains(),
+            "bypass_apps": Self::load_bypass_apps(),
             "security": profile.security,
             "pbk": profile.pbk.clone().unwrap_or_default(),
             "sid": profile.sid.clone().unwrap_or_default()
@@ -421,6 +422,32 @@ impl ProfileManager {
             .collect();
         let json = serde_json::to_string_pretty(&cleaned).map_err(|e| e.to_string())?;
         std::fs::write(Self::split_tunnel_path(), json).map_err(|e| e.to_string())
+    }
+
+    fn split_tunnel_apps_path() -> std::path::PathBuf {
+        let mut dir = dirs::data_local_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
+        dir.push("NejmaX");
+        let _ = std::fs::create_dir_all(&dir);
+        dir.push("split_tunnel_apps.json");
+        dir
+    }
+
+    pub fn load_bypass_apps() -> Vec<String> {
+        let path = Self::split_tunnel_apps_path();
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_bypass_apps(apps: &[String]) -> Result<(), String> {
+        let cleaned: Vec<String> = apps
+            .iter()
+            .map(|a| a.trim().to_string())
+            .filter(|a| !a.is_empty())
+            .collect();
+        let json = serde_json::to_string_pretty(&cleaned).map_err(|e| e.to_string())?;
+        std::fs::write(Self::split_tunnel_apps_path(), json).map_err(|e| e.to_string())
     }
 
     /// Converts a Reality/VLESS Profile into an executable Xray-core JSON configuration.

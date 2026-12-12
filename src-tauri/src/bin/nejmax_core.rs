@@ -49,6 +49,8 @@ struct CoreConfig {
     #[serde(default)]
     bypass_domains: Vec<String>,
     #[serde(default)]
+    bypass_apps: Vec<String>,
+    #[serde(default)]
     security: String,
     #[serde(default)]
     pbk: String,
@@ -337,12 +339,101 @@ async fn dial_vless_ws(
     Ok((ws_stream, sent_early))
 }
 
+fn should_bypass_app(exe_name: &str, rules: &[String]) -> bool {
+    if rules.is_empty() {
+        return false;
+    }
+    let e = exe_name.trim().to_ascii_lowercase();
+    let e_stem = e.strip_suffix(".exe").unwrap_or(&e);
+    for raw in rules {
+        let r = raw.trim().to_ascii_lowercase();
+        let r_stem = r.strip_suffix(".exe").unwrap_or(&r);
+        if !r_stem.is_empty() && (e == r || e_stem == r_stem) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Fast native Windows lookup (<0.2ms): maps a local TCP port to the owning process `.exe` filename
+/// using `GetExtendedTcpTable` + `QueryFullProcessImageNameW`.
+fn get_process_name_for_local_port(local_port: u16) -> Option<String> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID,
+        TCP_TABLE_OWNER_PID_CONNECTIONS,
+    };
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    const AF_INET_U32: u32 = 2;
+    let target_port_net = local_port.to_be() as u32;
+    let mut size: u32 = 0;
+
+    unsafe {
+        GetExtendedTcpTable(
+            std::ptr::null_mut(),
+            &mut size,
+            0,
+            AF_INET_U32,
+            TCP_TABLE_OWNER_PID_CONNECTIONS,
+            0,
+        );
+        if size == 0 {
+            return None;
+        }
+        let mut buf = vec![0u8; size as usize];
+        let res = GetExtendedTcpTable(
+            buf.as_mut_ptr() as *mut _,
+            &mut size,
+            0,
+            AF_INET_U32,
+            TCP_TABLE_OWNER_PID_CONNECTIONS,
+            0,
+        );
+        if res != 0 {
+            return None;
+        }
+        let table = &*(buf.as_ptr() as *const MIB_TCPTABLE_OWNER_PID);
+        let num = table.dwNumEntries as usize;
+        let rows_ptr = table.table.as_ptr() as *const MIB_TCPROW_OWNER_PID;
+        let rows = std::slice::from_raw_parts(rows_ptr, num);
+
+        let mut found_pid: Option<u32> = None;
+        for row in rows {
+            if (row.dwLocalPort & 0xFFFF) == target_port_net && row.dwOwningPid > 4 {
+                found_pid = Some(row.dwOwningPid);
+                break;
+            }
+        }
+        let pid = found_pid?;
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let mut path_buf = [0u16; 260];
+        let mut path_len: u32 = path_buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(handle, 0, path_buf.as_mut_ptr(), &mut path_len);
+        CloseHandle(handle);
+        if ok == 0 || path_len == 0 {
+            return None;
+        }
+        let full = String::from_utf16_lossy(&path_buf[..path_len as usize]);
+        std::path::Path::new(&full)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|s| s.to_string())
+    }
+}
+
 async fn relay_vless_stream<S>(
     state: Arc<SharedState>,
     client: S,
     target_host: String,
     target_port: u16,
     initial_payload: Vec<u8>,
+    local_port: Option<u16>,
 ) -> Result<(), String>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -361,13 +452,23 @@ where
         }
     };
 
-    // Domain Split-Tunneling (works in BOTH Proxy mode and TUN mode via TLS SNI / HTTP Host sniffing)
+    // Domain & Application Split-Tunneling (works in BOTH Proxy mode and TUN mode)
     let sniffed_host = extract_sniffed_host(&first_payload);
-    let bypass = should_bypass_domain(&target_host, &state.cfg.bypass_domains)
+    let mut bypass = should_bypass_domain(&target_host, &state.cfg.bypass_domains)
         || sniffed_host
             .as_deref()
             .map(|h| should_bypass_domain(h, &state.cfg.bypass_domains))
             .unwrap_or(false);
+
+    if !bypass && !state.cfg.bypass_apps.is_empty() {
+        if let Some(lp) = local_port {
+            if let Some(exe) = get_process_name_for_local_port(lp) {
+                if should_bypass_app(&exe, &state.cfg.bypass_apps) {
+                    bypass = true;
+                }
+            }
+        }
+    }
 
     if bypass {
         // In TUN mode, add a /32 bypass route for the target IP via the physical gateway to prevent TUN loops
@@ -588,7 +689,8 @@ async fn handle_http_client(mut client: TcpStream, state: Arc<SharedState>) {
         {
             return;
         }
-        if let Err(e) = relay_vless_stream(state, client, host, port, Vec::new()).await {
+            let lp = client.peer_addr().ok().map(|a| a.port());
+    if let Err(e) = relay_vless_stream(state, client, host, port, Vec::new(), lp).await {
             eprintln!("[WARN] HTTP CONNECT relay error: {}", e);
         }
     } else {
@@ -607,7 +709,8 @@ async fn handle_http_client(mut client: TcpStream, state: Arc<SharedState>) {
             rebuilt.push_str(&req_str[hdr_end + 2..]);
         }
 
-        if let Err(e) = relay_vless_stream(state, client, host, port, rebuilt.into_bytes()).await {
+        let lp = client.peer_addr().ok().map(|a| a.port());
+        if let Err(e) = relay_vless_stream(state, client, host, port, rebuilt.into_bytes(), lp).await {
             eprintln!("[WARN] HTTP relay error: {}", e);
         }
     }
@@ -673,7 +776,8 @@ async fn handle_socks5_client(mut client: TcpStream, state: Arc<SharedState>) {
         return;
     }
 
-    if let Err(e) = relay_vless_stream(state, client, host, port, Vec::new()).await {
+        let lp = client.peer_addr().ok().map(|a| a.port());
+    if let Err(e) = relay_vless_stream(state, client, host, port, Vec::new(), lp).await {
         eprintln!("[WARN] SOCKS5 relay error: {}", e);
     }
 }
@@ -1250,7 +1354,7 @@ fn start_netstack_instance(
     if let Some(mut listener) = tcp_listener {
         let tcp_state = state.clone();
         tokio::spawn(async move {
-            while let Some((stream, _local_addr, remote_addr)) = listener.next().await {
+            while let Some((stream, local_addr, remote_addr)) = listener.next().await {
                 let s = tcp_state.clone();
                 tokio::spawn(async move {
                     let _ = relay_vless_stream(
@@ -1259,6 +1363,7 @@ fn start_netstack_instance(
                         remote_addr.ip().to_string(),
                         remote_addr.port(),
                         Vec::new(),
+                        Some(local_addr.port()),
                     )
                     .await;
                 });

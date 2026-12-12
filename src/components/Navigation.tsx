@@ -41,16 +41,22 @@ export const Navigation: React.FC = () => {
   const [splitModalOpen, setSplitModalOpen] = useState(false);
   const [bypassDomains, setBypassDomains] = useState<string[]>([]);
   const [bypassText, setBypassText] = useState('');
+  const [bypassApps, setBypassApps] = useState<string[]>([]);
+  const [bypassAppsText, setBypassAppsText] = useState('');
 
   useEffect(() => {
     TauriBridge.getBypassDomains().then((list) => {
       setBypassDomains(list);
       setBypassText(list.join('\n'));
     });
+    TauriBridge.getBypassApps().then((list) => {
+      setBypassApps(list);
+      setBypassAppsText(list.join('\n'));
+    });
   }, []);
 
   const handleSaveBypass = async () => {
-    const cleaned = Array.from(
+    const cleanedDomains = Array.from(
       new Set(
         bypassText
           .split(/[\n,]+/)
@@ -58,11 +64,27 @@ export const Navigation: React.FC = () => {
           .filter(Boolean)
       )
     );
-    await TauriBridge.setBypassDomains(cleaned);
-    setBypassDomains(cleaned);
-    setBypassText(cleaned.join('\n'));
+    const cleanedApps = Array.from(
+      new Set(
+        bypassAppsText
+          .split(/[\n,]+/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+      )
+    );
+    await Promise.all([
+      TauriBridge.setBypassDomains(cleanedDomains),
+      TauriBridge.setBypassApps(cleanedApps),
+    ]);
+    setBypassDomains(cleanedDomains);
+    setBypassText(cleanedDomains.join('\n'));
+    setBypassApps(cleanedApps);
+    setBypassAppsText(cleanedApps.join('\n'));
     setSplitModalOpen(false);
-    addLog(`Split-Tunneling saved (${cleaned.length} bypass rules). Reconnect to apply.`, 'info');
+    addLog(
+      `Split-Tunneling saved (${cleanedDomains.length} domains, ${cleanedApps.length} apps). Reconnect to apply.`,
+      'info'
+    );
   };
 
   const addBypassPreset = (entries: string[]) => {
@@ -72,6 +94,15 @@ export const Navigation: React.FC = () => {
       .filter(Boolean);
     const merged = Array.from(new Set([...current, ...entries]));
     setBypassText(merged.join('\n'));
+  };
+
+  const addBypassAppPreset = (entries: string[]) => {
+    const current = bypassAppsText
+      .split(/[\n,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const merged = Array.from(new Set([...current, ...entries]));
+    setBypassAppsText(merged.join('\n'));
   };
 
   const handleToggleAutoUpdate = () => {
@@ -252,22 +283,22 @@ export const Navigation: React.FC = () => {
           </div>
         )}
 
-        {/* Split Tunneling (Bypass Domains) */}
+        {/* Split Tunneling (Domains & Applications) */}
         <button
           onClick={() => setSplitModalOpen(true)}
-          title="Bypass specific domains directly without VPN"
+          title="Bypass specific domains or Windows apps (.exe) directly without VPN"
           className={`flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
-            bypassDomains.length > 0
+            bypassDomains.length + bypassApps.length > 0
               ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
               : 'bg-zinc-900/60 border-zinc-800 text-zinc-400 hover:text-zinc-200'
           }`}
         >
           <span className="flex items-center gap-2">
-            <Split className={`w-3.5 h-3.5 ${bypassDomains.length > 0 ? 'text-emerald-400' : 'text-zinc-500'}`} />
+            <Split className={`w-3.5 h-3.5 ${bypassDomains.length + bypassApps.length > 0 ? 'text-emerald-400' : 'text-zinc-500'}`} />
             <span>Split Tunnel</span>
           </span>
           <span className="text-[10px] font-mono uppercase">
-            {bypassDomains.length > 0 ? `${bypassDomains.length}` : 'OFF'}
+            {bypassDomains.length + bypassApps.length > 0 ? `${bypassDomains.length + bypassApps.length}` : 'OFF'}
           </span>
         </button>
 
@@ -369,7 +400,7 @@ export const Navigation: React.FC = () => {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Split className="w-4 h-4 text-emerald-400" />
-                <h3 className="text-sm font-semibold text-zinc-100">Domain Split-Tunneling</h3>
+                <h3 className="text-sm font-semibold text-zinc-100">Split-Tunneling (Domains & Apps)</h3>
               </div>
               <button
                 onClick={() => setSplitModalOpen(false)}
@@ -379,42 +410,88 @@ export const Navigation: React.FC = () => {
               </button>
             </div>
             <p className="text-xs text-zinc-400">
-              Domains listed here bypass the VPN and connect directly. Reconnect after saving to apply.
+              Domains and Windows apps (.exe) listed here bypass the VPN and connect directly. Reconnect after saving.
             </p>
-            <div className="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => addBypassPreset(['*.ma'])}
-                className="px-2 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] text-zinc-300 cursor-pointer"
-              >
-                + Morocco (*.ma)
-              </button>
-              <button
-                type="button"
-                onClick={() => addBypassPreset(['*.windowsupdate.com', '*.update.microsoft.com', '*.delivery.mp.microsoft.com'])}
-                className="px-2 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] text-zinc-300 cursor-pointer"
-              >
-                + Windows Update
-              </button>
-              <button
-                type="button"
-                onClick={() => addBypassPreset(['*.steamcontent.com', '*.steampowered.com', '*.epicgames.com'])}
-                className="px-2 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] text-zinc-300 cursor-pointer"
-              >
-                + Steam / Epic
-              </button>
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-medium text-zinc-300">Bypass Domains</div>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => addBypassPreset(['*.ma'])}
+                  className="px-2 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] text-zinc-300 cursor-pointer"
+                >
+                  + Morocco (*.ma)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addBypassPreset(['*.windowsupdate.com', '*.update.microsoft.com', '*.delivery.mp.microsoft.com'])}
+                  className="px-2 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] text-zinc-300 cursor-pointer"
+                >
+                  + Windows Update
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addBypassPreset(['*.steamcontent.com', '*.steampowered.com', '*.epicgames.com'])}
+                  className="px-2 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] text-zinc-300 cursor-pointer"
+                >
+                  + Steam / Epic
+                </button>
+              </div>
+              <textarea
+                rows={3}
+                value={bypassText}
+                onChange={(e) => setBypassText(e.target.value)}
+                placeholder="e.g.&#10;*.ma&#10;*.steamcontent.com"
+                className="w-full bg-[#09090B] border border-zinc-800 rounded-lg p-2.5 text-xs font-mono text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-zinc-600"
+              />
             </div>
-            <textarea
-              rows={5}
-              value={bypassText}
-              onChange={(e) => setBypassText(e.target.value)}
-              placeholder="e.g.&#10;*.ma&#10;*.steamcontent.com"
-              className="w-full bg-[#09090B] border border-zinc-800 rounded-lg p-2.5 text-xs font-mono text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-zinc-600"
-            />
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-medium text-zinc-300">Bypass Applications (.exe)</div>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => addBypassAppPreset(['steam.exe', 'steamwebhelper.exe'])}
+                  className="px-2 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] text-zinc-300 cursor-pointer"
+                >
+                  + Steam
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addBypassAppPreset(['EpicGamesLauncher.exe'])}
+                  className="px-2 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] text-zinc-300 cursor-pointer"
+                >
+                  + Epic Games
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addBypassAppPreset(['chrome.exe'])}
+                  className="px-2 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] text-zinc-300 cursor-pointer"
+                >
+                  + Chrome
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addBypassAppPreset(['Discord.exe'])}
+                  className="px-2 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] text-zinc-300 cursor-pointer"
+                >
+                  + Discord
+                </button>
+              </div>
+              <textarea
+                rows={3}
+                value={bypassAppsText}
+                onChange={(e) => setBypassAppsText(e.target.value)}
+                placeholder="e.g.&#10;steam.exe&#10;efootball.exe"
+                className="w-full bg-[#09090B] border border-zinc-800 rounded-lg p-2.5 text-xs font-mono text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-zinc-600"
+              />
+            </div>
             <div className="flex items-center justify-between pt-1">
               <button
                 type="button"
-                onClick={() => setBypassText('')}
+                onClick={() => {
+                  setBypassText('');
+                  setBypassAppsText('');
+                }}
                 className="text-xs text-zinc-500 hover:text-zinc-300 cursor-pointer"
               >
                 Clear all

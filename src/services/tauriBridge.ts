@@ -195,6 +195,25 @@ export class TauriBridge {
     }
   }
 
+  static async getBypassApps(): Promise<string[]> {
+    if (this.checkIsTauri()) {
+      return await invoke<string[]>('get_bypass_apps');
+    }
+    try {
+      return JSON.parse(localStorage.getItem('nejmax_bypass_apps') || '[]');
+    } catch {
+      return [];
+    }
+  }
+
+  static async setBypassApps(apps: string[]): Promise<void> {
+    if (this.checkIsTauri()) {
+      await invoke('set_bypass_apps', { apps });
+    } else {
+      localStorage.setItem('nejmax_bypass_apps', JSON.stringify(apps));
+    }
+  }
+
   // --- Real-time Listeners ---
 
   static async onSpeedUpdate(callback: (data: { upload_bytes: number; download_bytes: number }) => void): Promise<UnlistenFn> {
