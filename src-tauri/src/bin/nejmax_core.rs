@@ -1067,7 +1067,97 @@ fn start_netstack_instance(
                 let dns_cache_ref = dns_cache.clone();
 
                 tokio::spawn(async move {
-                    if let Ok((ws, _)) = connect_vless_ws(&s, None).await {
+                    if s.cfg.is_reality() {
+                        let remote_ep = format!("{}:{}", s.cfg.server, s.cfg.port);
+                        if let Ok(Ok(tcp)) = tokio::time::timeout(
+                            Duration::from_secs(10),
+                            TcpStream::connect(&remote_ep),
+                        )
+                        .await
+                        {
+                            let _ = tcp.set_nodelay(true);
+                            let sni = if !s.cfg.sni.is_empty() {
+                                s.cfg.sni.as_str()
+                            } else {
+                                "www.instagram.com"
+                            };
+                            if let Ok(Ok(mut rstream)) = tokio::time::timeout(
+                                Duration::from_secs(10),
+                                reality::RealityStream::connect(tcp, sni, &s.cfg.pbk, &s.cfg.sid),
+                            )
+                            .await
+                            {
+                                let mut first_send = true;
+                                let mut first_resp = true;
+                                let mut rbuf: Vec<u8> = Vec::new();
+
+                                loop {
+                                    tokio::select! {
+                                        maybe_pkt = tokio::time::timeout(Duration::from_secs(60), rx.recv()) => {
+                                            match maybe_pkt {
+                                                Ok(Some(pkt)) => {
+                                                    let mut framed = Vec::with_capacity(2 + pkt.len());
+                                                    framed.extend_from_slice(&(pkt.len() as u16).to_be_bytes());
+                                                    framed.extend_from_slice(&pkt);
+
+                                                    let out_msg = if first_send {
+                                                        first_send = false;
+                                                        build_vless_header(
+                                                            &s.uuid_bytes,
+                                                            0x02,
+                                                            &remote_addr.ip().to_string(),
+                                                            remote_addr.port(),
+                                                            &framed,
+                                                        )
+                                                    } else {
+                                                        framed
+                                                    };
+
+                                                    if rstream.write_app_data(&out_msg).await.is_err() {
+                                                        break;
+                                                    }
+                                                }
+                                                _ => break,
+                                            }
+                                        }
+                                        res = rstream.read_app_data() => {
+                                            match res {
+                                                Ok(Some(chunk)) => {
+                                                    if chunk.is_empty() { continue; }
+                                                    rbuf.extend_from_slice(&chunk);
+                                                    if first_resp {
+                                                        if rbuf.len() < 2 { continue; }
+                                                        let hdr_len = 2 + (rbuf[1] as usize);
+                                                        if rbuf.len() < hdr_len { continue; }
+                                                        rbuf.drain(..hdr_len);
+                                                        first_resp = false;
+                                                    }
+                                                    while rbuf.len() >= 2 {
+                                                        let ulen = u16::from_be_bytes([rbuf[0], rbuf[1]]) as usize;
+                                                        if rbuf.len() < 2 + ulen { break; }
+                                                        rbuf.drain(..2);
+                                                        let payload: Vec<u8> = rbuf.drain(..ulen).collect();
+                                                        if let Some(ref dkey) = dns_key {
+                                                            if payload.len() >= 12 {
+                                                                let mut cguard = dns_cache_ref.lock().await;
+                                                                if cguard.len() >= 1000 {
+                                                                    cguard.clear();
+                                                                }
+                                                                cguard.insert(dkey.clone(), (payload.clone(), std::time::Instant::now()));
+                                                            }
+                                                        }
+                                                        let mut guard = w.lock().await;
+                                                        let _ = guard.send((payload, remote_addr, local_addr)).await;
+                                                    }
+                                                }
+                                                Ok(None) | Err(_) => break,
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if let Ok((ws, _)) = connect_vless_ws(&s, None).await {
                         let (mut ws_w, mut ws_r) = ws.split();
                         let mut first_send = true;
                         let mut first_resp = true;
