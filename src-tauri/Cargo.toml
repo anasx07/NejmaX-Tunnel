@@ -43,7 +43,8 @@ windows-sys = { version = "0.59", features = [
     "Win32_Networking_WinInet",
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",
-    "Win32_NetworkManagement_Ndis"
+    "Win32_NetworkManagement_Ndis",
+    "Win32_System_Threading"
 ] }
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4", "serde"] }

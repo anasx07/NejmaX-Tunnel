@@ -102,6 +102,8 @@ pub fn run() {
             commands::set_auto_start,
             commands::get_bypass_domains,
             commands::set_bypass_domains,
+            commands::get_bypass_apps,
+            commands::set_bypass_apps,
             commands::test_ping,
             commands::start_scan,
             commands::scan_ips,

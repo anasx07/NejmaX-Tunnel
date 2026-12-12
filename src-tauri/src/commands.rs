@@ -550,6 +550,16 @@ pub fn set_bypass_domains(domains: Vec<String>) -> Result<(), String> {
     crate::profile::ProfileManager::save_bypass_domains(&domains)
 }
 
+#[tauri::command]
+pub fn get_bypass_apps() -> Vec<String> {
+    crate::profile::ProfileManager::load_bypass_apps()
+}
+
+#[tauri::command]
+pub fn set_bypass_apps(apps: Vec<String>) -> Result<(), String> {
+    crate::profile::ProfileManager::save_bypass_apps(&apps)
+}
+
 fn parse_uri_to_profile(raw: &str) -> Result<Profile, String> {
     use url::Url;
     let url = Url::parse(raw).map_err(|e| format!("Invalid URL: {}", e))?;
