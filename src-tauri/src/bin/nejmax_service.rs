@@ -229,7 +229,7 @@ fn service_main(_arguments: Vec<OsString>) {
 }
 
 fn is_child_running(state: &Arc<Mutex<ServiceStateInner>>) -> bool {
-    let mut guard = state.lock().unwrap();
+    let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(ref mut child) = guard.child {
         match child.try_wait() {
             Ok(None) => true,
@@ -244,7 +244,7 @@ fn is_child_running(state: &Arc<Mutex<ServiceStateInner>>) -> bool {
 }
 
 fn stop_child(state: &Arc<Mutex<ServiceStateInner>>) {
-    let mut guard = state.lock().unwrap();
+    let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(mut child) = guard.child.take() {
         let _ = child.kill();
         let _ = child.wait();
@@ -398,8 +398,8 @@ fn handle_client(mut stream: TcpStream, state: Arc<Mutex<ServiceStateInner>>, ip
         },
         Ok(ServiceRequest::Logs) => {
             let drained = {
-                let guard = state.lock().unwrap();
-                let mut l = guard.logs.lock().unwrap();
+                let guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                let mut l = guard.logs.lock().unwrap_or_else(|e| e.into_inner());
                 std::mem::take(&mut *l)
             };
             ServiceResponse {
@@ -460,12 +460,12 @@ fn handle_client(mut stream: TcpStream, state: Arc<Mutex<ServiceStateInner>>, ip
                 cmd.stderr(Stdio::piped());
                 match cmd.spawn() {
                     Ok(mut child) => {
-                        let logs_arc = state.lock().unwrap().logs.clone();
+                        let logs_arc = state.lock().unwrap_or_else(|e| e.into_inner()).logs.clone();
                         if let Some(stdout) = child.stdout.take() {
                             let l = logs_arc.clone();
                             std::thread::spawn(move || {
                                 for line in BufReader::new(stdout).lines().flatten() {
-                                    let mut guard = l.lock().unwrap();
+                                    let mut guard = l.lock().unwrap_or_else(|e| e.into_inner());
                                     if guard.len() >= 200 { guard.remove(0); }
                                     guard.push(line);
                                 }
@@ -475,13 +475,13 @@ fn handle_client(mut stream: TcpStream, state: Arc<Mutex<ServiceStateInner>>, ip
                             let l = logs_arc.clone();
                             std::thread::spawn(move || {
                                 for line in BufReader::new(stderr).lines().flatten() {
-                                    let mut guard = l.lock().unwrap();
+                                    let mut guard = l.lock().unwrap_or_else(|e| e.into_inner());
                                     if guard.len() >= 200 { guard.remove(0); }
                                     guard.push(line);
                                 }
                             });
                         }
-                        let mut guard = state.lock().unwrap();
+                        let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
                         guard.child = Some(child);
                         guard.temp_config = Some(cfg_path);
                         ServiceResponse {
