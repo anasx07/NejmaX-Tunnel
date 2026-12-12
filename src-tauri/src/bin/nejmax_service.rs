@@ -19,9 +19,22 @@ use windows_service::{define_windows_service, service_dispatcher};
 
 const SERVICE_NAME: &str = "NejmaXService";
 const SERVICE_ADDR: &str = "127.0.0.1:47891";
-const IPC_TOKEN: &str = "NEJMAX_IPC_V1_9F4A2C8E7B1D6053";
+const IPC_TOKEN_PATH: &str = r"C:\ProgramData\NejmaX\ipc.token";
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 const RULE_PREFIX: &str = "NEJMAX_KILLSWITCH_";
+
+fn init_ipc_token() -> String {
+    use rand::RngCore;
+    let mut bytes = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    let token = hex::encode(bytes);
+    let path = PathBuf::from(IPC_TOKEN_PATH);
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(&path, &token);
+    token
+}
 
 #[derive(Deserialize)]
 struct ServiceEnvelope {
@@ -185,12 +198,15 @@ fn service_main(_arguments: Vec<OsString>) {
         logs: Arc::new(Mutex::new(Vec::new())),
     }));
 
+    let ipc_token = Arc::new(init_ipc_token());
     let listener_state = state.clone();
+    let listener_token = ipc_token.clone();
     std::thread::spawn(move || {
         if let Ok(listener) = TcpListener::bind(SERVICE_ADDR) {
             for stream in listener.incoming().flatten() {
                 let s = listener_state.clone();
-                std::thread::spawn(move || handle_client(stream, s));
+                let t = listener_token.clone();
+                std::thread::spawn(move || handle_client(stream, s, t));
             }
         }
     });
@@ -357,15 +373,18 @@ fn enable_kill_switch(server_ip: Option<&str>, server_port: Option<u16>) -> Resu
     Ok(())
 }
 
-fn handle_client(mut stream: TcpStream, state: Arc<Mutex<ServiceStateInner>>) {
-    let mut reader = BufReader::new(stream.try_clone().unwrap());
+fn handle_client(mut stream: TcpStream, state: Arc<Mutex<ServiceStateInner>>, ipc_token: Arc<String>) {
+    let Ok(cloned) = stream.try_clone() else {
+        return;
+    };
+    let mut reader = BufReader::new(cloned);
     let mut line = String::new();
     if reader.read_line(&mut line).is_err() || line.trim().is_empty() {
         return;
     }
 
     let parsed = match serde_json::from_str::<ServiceEnvelope>(&line) {
-        Ok(env) if env.token == IPC_TOKEN => Ok(env.req),
+        Ok(env) if env.token == *ipc_token => Ok(env.req),
         Ok(_) => Err("Unauthorized IPC token".to_string()),
         Err(e) => Err(format!("Invalid request: {}", e)),
     };
