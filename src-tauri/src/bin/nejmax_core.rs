@@ -4,7 +4,7 @@
 //!   - SOCKS5 Proxy (127.0.0.1:10808)
 //!   - Full PC TUN Mode via Wintun + netstack-smoltcp (TCP + UDP/DNS)
 
-#[path = "core_mods/reality.rs"]
+#[path = "../reality.rs"]
 mod reality;
 
 use std::collections::{HashMap, VecDeque};
