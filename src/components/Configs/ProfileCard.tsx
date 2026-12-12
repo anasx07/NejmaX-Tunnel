@@ -88,8 +88,8 @@ export const ProfileCard: React.FC<ProfileCardProps> = ({
       onClick={onSelect}
       className={`relative rounded-2xl p-4 transition-all duration-200 cursor-pointer border ${
         isSelected
-          ? 'bg-gradient-to-b from-slate-900 to-slate-950 border-zinc-600 shadow-lg shadow-none ring-1 ring-cyan-500/20'
-          : 'bg-[#111113] hover:bg-slate-850/80 border-zinc-800/90 hover:border-zinc-800/90'
+          ? 'bg-zinc-900/90 border-zinc-600 ring-1 ring-emerald-500/25'
+          : 'bg-[#111113] hover:bg-zinc-900/50 border-zinc-800/90'
       }`}
     >
       <div className="flex items-start justify-between gap-3">
@@ -100,11 +100,11 @@ export const ProfileCard: React.FC<ProfileCardProps> = ({
             <div
               className={`w-4 h-4 rounded-full border flex items-center justify-center transition-all ${
                 isSelected
-                  ? 'border-cyan-400 bg-zinc-800 shadow-[0_0_8px_rgba(6,182,212,0.4)]'
-                  : 'border-zinc-800/90 bg-[#111113]'
+                  ? 'border-emerald-400 bg-zinc-800'
+                  : 'border-zinc-700 bg-[#111113]'
               }`}
             >
-              {isSelected && <div className="w-2 h-2 rounded-full bg-cyan-400" />}
+              {isSelected && <div className="w-2 h-2 rounded-full bg-emerald-400" />}
             </div>
           </div>
 
