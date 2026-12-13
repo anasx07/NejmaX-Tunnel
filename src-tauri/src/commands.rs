@@ -560,6 +560,16 @@ pub fn set_bypass_apps(apps: Vec<String>) -> Result<(), String> {
     crate::profile::ProfileManager::save_bypass_apps(&apps)
 }
 
+#[tauri::command]
+pub fn get_split_mode() -> String {
+    crate::profile::ProfileManager::load_split_mode()
+}
+
+#[tauri::command]
+pub fn set_split_mode(mode: String) -> Result<(), String> {
+    crate::profile::ProfileManager::save_split_mode(&mode)
+}
+
 fn parse_uri_to_profile(raw: &str) -> Result<Profile, String> {
     use url::Url;
     let url = Url::parse(raw).map_err(|e| format!("Invalid URL: {}", e))?;

@@ -392,6 +392,7 @@ impl ProfileManager {
             "tun": mode == TunnelMode::Tun,
             "bypass_domains": Self::load_bypass_domains(),
             "bypass_apps": Self::load_bypass_apps(),
+            "split_mode": Self::load_split_mode(),
             "security": profile.security,
             "pbk": profile.pbk.clone().unwrap_or_default(),
             "sid": profile.sid.clone().unwrap_or_default()
@@ -448,6 +449,33 @@ impl ProfileManager {
             .collect();
         let json = serde_json::to_string_pretty(&cleaned).map_err(|e| e.to_string())?;
         std::fs::write(Self::split_tunnel_apps_path(), json).map_err(|e| e.to_string())
+    }
+
+    fn split_tunnel_mode_path() -> std::path::PathBuf {
+        let mut dir = dirs::data_local_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
+        dir.push("NejmaX");
+        let _ = std::fs::create_dir_all(&dir);
+        dir.push("split_tunnel_mode.txt");
+        dir
+    }
+
+    pub fn load_split_mode() -> String {
+        let s = std::fs::read_to_string(Self::split_tunnel_mode_path())
+            .unwrap_or_else(|_| "exclude".to_string());
+        if s.trim().eq_ignore_ascii_case("include") {
+            "include".to_string()
+        } else {
+            "exclude".to_string()
+        }
+    }
+
+    pub fn save_split_mode(mode: &str) -> Result<(), String> {
+        let normalized = if mode.trim().eq_ignore_ascii_case("include") {
+            "include"
+        } else {
+            "exclude"
+        };
+        std::fs::write(Self::split_tunnel_mode_path(), normalized).map_err(|e| e.to_string())
     }
 
     /// Converts a Reality/VLESS Profile into an executable Xray-core JSON configuration.

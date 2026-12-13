@@ -50,6 +50,8 @@ struct CoreConfig {
     bypass_domains: Vec<String>,
     #[serde(default)]
     bypass_apps: Vec<String>,
+    #[serde(default = "default_split_mode")]
+    split_mode: String,
     #[serde(default)]
     security: String,
     #[serde(default)]
@@ -160,6 +162,9 @@ fn default_http_port() -> u16 {
 }
 fn default_socks_port() -> u16 {
     10808
+}
+fn default_split_mode() -> String {
+    "exclude".to_string()
 }
 
 type WsStream = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
@@ -452,23 +457,34 @@ where
         }
     };
 
-    // Domain & Application Split-Tunneling (works in BOTH Proxy mode and TUN mode)
-    let sniffed_host = extract_sniffed_host(&first_payload);
-    let mut bypass = should_bypass_domain(&target_host, &state.cfg.bypass_domains)
-        || sniffed_host
-            .as_deref()
-            .map(|h| should_bypass_domain(h, &state.cfg.bypass_domains))
-            .unwrap_or(false);
+    // Domain & Application Split-Tunneling (supports both "exclude" [bypass] and "include" [VPN-only] modes)
+    let has_split_rules = !state.cfg.bypass_domains.is_empty() || !state.cfg.bypass_apps.is_empty();
+    let bypass = if has_split_rules {
+        let sniffed_host = extract_sniffed_host(&first_payload);
+        let mut matched = should_bypass_domain(&target_host, &state.cfg.bypass_domains)
+            || sniffed_host
+                .as_deref()
+                .map(|h| should_bypass_domain(h, &state.cfg.bypass_domains))
+                .unwrap_or(false);
 
-    if !bypass && !state.cfg.bypass_apps.is_empty() {
-        if let Some(lp) = local_port {
-            if let Some(exe) = get_process_name_for_local_port(lp) {
-                if should_bypass_app(&exe, &state.cfg.bypass_apps) {
-                    bypass = true;
+        if !matched && !state.cfg.bypass_apps.is_empty() {
+            if let Some(lp) = local_port {
+                if let Some(exe) = get_process_name_for_local_port(lp) {
+                    if should_bypass_app(&exe, &state.cfg.bypass_apps) {
+                        matched = true;
+                    }
                 }
             }
         }
-    }
+
+        if state.cfg.split_mode.eq_ignore_ascii_case("include") {
+            !matched
+        } else {
+            matched
+        }
+    } else {
+        false
+    };
 
     if bypass {
         // In TUN mode, add a /32 bypass route for the target IP via the physical gateway to prevent TUN loops

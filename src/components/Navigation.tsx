@@ -43,6 +43,7 @@ export const Navigation: React.FC = () => {
   const [bypassText, setBypassText] = useState('');
   const [bypassApps, setBypassApps] = useState<string[]>([]);
   const [bypassAppsText, setBypassAppsText] = useState('');
+  const [splitMode, setSplitMode] = useState<'exclude' | 'include'>('exclude');
 
   useEffect(() => {
     TauriBridge.getBypassDomains().then((list) => {
@@ -53,6 +54,7 @@ export const Navigation: React.FC = () => {
       setBypassApps(list);
       setBypassAppsText(list.join('\n'));
     });
+    TauriBridge.getSplitMode().then((m) => setSplitMode(m));
   }, []);
 
   const handleSaveBypass = async () => {
@@ -75,6 +77,7 @@ export const Navigation: React.FC = () => {
     await Promise.all([
       TauriBridge.setBypassDomains(cleanedDomains),
       TauriBridge.setBypassApps(cleanedApps),
+      TauriBridge.setSplitMode(splitMode),
     ]);
     setBypassDomains(cleanedDomains);
     setBypassText(cleanedDomains.join('\n'));
@@ -82,7 +85,7 @@ export const Navigation: React.FC = () => {
     setBypassAppsText(cleanedApps.join('\n'));
     setSplitModalOpen(false);
     addLog(
-      `Split-Tunneling saved (${cleanedDomains.length} domains, ${cleanedApps.length} apps). Reconnect to apply.`,
+      `Split-Tunneling [${splitMode.toUpperCase()}] saved (${cleanedDomains.length} domains, ${cleanedApps.length} apps). Reconnect to apply.`,
       'info'
     );
   };
@@ -409,11 +412,39 @@ export const Navigation: React.FC = () => {
                 <X className="w-4 h-4" />
               </button>
             </div>
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-[#09090B] border border-zinc-800">
+              <button
+                type="button"
+                onClick={() => setSplitMode('exclude')}
+                className={`py-1.5 px-2.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  splitMode === 'exclude'
+                    ? 'bg-zinc-100 text-zinc-950'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Exclude (Bypass VPN)
+              </button>
+              <button
+                type="button"
+                onClick={() => setSplitMode('include')}
+                className={`py-1.5 px-2.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  splitMode === 'include'
+                    ? 'bg-zinc-100 text-zinc-950'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Include (VPN Only)
+              </button>
+            </div>
             <p className="text-xs text-zinc-400">
-              Domains and Windows apps (.exe) listed here bypass the VPN and connect directly. Reconnect after saving.
+              {splitMode === 'exclude'
+                ? 'All traffic uses VPN except the domains and apps (.exe) listed below, which connect directly.'
+                : 'All traffic connects directly except the domains and apps (.exe) listed below, which use VPN.'}
             </p>
             <div className="space-y-1.5">
-              <div className="text-[11px] font-medium text-zinc-300">Bypass Domains</div>
+              <div className="text-[11px] font-medium text-zinc-300">
+                {splitMode === 'exclude' ? 'Bypass Domains' : 'VPN-Only Domains'}
+              </div>
               <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
@@ -446,7 +477,9 @@ export const Navigation: React.FC = () => {
               />
             </div>
             <div className="space-y-1.5">
-              <div className="text-[11px] font-medium text-zinc-300">Bypass Applications (.exe)</div>
+              <div className="text-[11px] font-medium text-zinc-300">
+                {splitMode === 'exclude' ? 'Bypass Applications (.exe)' : 'VPN-Only Applications (.exe)'}
+              </div>
               <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
