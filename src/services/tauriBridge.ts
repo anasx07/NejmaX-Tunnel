@@ -214,6 +214,22 @@ export class TauriBridge {
     }
   }
 
+  static async getSplitMode(): Promise<'exclude' | 'include'> {
+    if (this.checkIsTauri()) {
+      const m = await invoke<string>('get_split_mode');
+      return m === 'include' ? 'include' : 'exclude';
+    }
+    return localStorage.getItem('nejmax_split_mode') === 'include' ? 'include' : 'exclude';
+  }
+
+  static async setSplitMode(mode: 'exclude' | 'include'): Promise<void> {
+    if (this.checkIsTauri()) {
+      await invoke('set_split_mode', { mode });
+    } else {
+      localStorage.setItem('nejmax_split_mode', mode);
+    }
+  }
+
   // --- Real-time Listeners ---
 
   static async onSpeedUpdate(callback: (data: { upload_bytes: number; download_bytes: number }) => void): Promise<UnlistenFn> {
