@@ -111,9 +111,9 @@ export const DashboardTab: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 overflow-y-auto px-8 py-7 max-w-4xl w-full mx-auto flex flex-col gap-6">
+    <div className="flex-1 min-w-0 overflow-y-auto px-6 md:px-8 py-7 max-w-4xl w-full mx-auto flex flex-col gap-6">
       {/* Top Bar: Title + Routing Mode Segmented Control */}
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-lg font-semibold text-zinc-100 tracking-tight">Overview</h1>
           <p className="text-xs text-zinc-500 mt-0.5">
@@ -149,7 +149,7 @@ export const DashboardTab: React.FC = () => {
       </div>
 
       {/* Hero Connection Card */}
-      <div className="rounded-xl bg-[#111113] border border-zinc-800/90 p-5 flex items-center justify-between gap-6">
+      <div className="rounded-xl bg-[#111113] border border-zinc-800/90 p-5 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-col gap-1.5 min-w-0">
           <div className="flex items-center gap-2.5">
             <span
@@ -240,7 +240,7 @@ export const DashboardTab: React.FC = () => {
       </div>
 
       {/* Metrics Grid */}
-      <div className="grid grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         {/* Download */}
         <div className="rounded-xl bg-[#111113] border border-zinc-800/90 p-4 flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between text-xs text-zinc-500">
