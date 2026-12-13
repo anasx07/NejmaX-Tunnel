@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useTunnel } from '../context/TunnelContext';
 import { TauriBridge } from '../services/tauriBridge';
 import {
@@ -169,6 +169,23 @@ export const Navigation: React.FC = () => {
     }, 3000);
     return () => window.clearTimeout(timer);
   }, []);
+
+  // Also trigger silent update check once after first successful Connect (for *6 users who have no GitHub access before connecting)
+  const checkedAfterConnectRef = useRef(false);
+  useEffect(() => {
+    if (
+      tunnelState === 'connected' &&
+      autoUpdate &&
+      !checkedAfterConnectRef.current &&
+      !readyUpdate
+    ) {
+      checkedAfterConnectRef.current = true;
+      const timer = window.setTimeout(() => {
+        runUpdateCheck(true);
+      }, 3000);
+      return () => window.clearTimeout(timer);
+    }
+  }, [tunnelState, autoUpdate, readyUpdate]);
 
   const handleInstallService = async () => {
     setInstallingService(true);
