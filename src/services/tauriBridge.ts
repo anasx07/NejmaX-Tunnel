@@ -126,10 +126,11 @@ export class TauriBridge {
     }
   }
 
-  static async startScan(targets: string[], port?: number): Promise<void> {
+  static async startScan(targets: string[], port?: number, probes?: number): Promise<void> {
+    const p = probes || 1;
     if (this.checkIsTauri()) {
       try {
-        await invoke('start_scan', { targets, port: port || 443 });
+        await invoke('start_scan', { targets, port: port || 443, probes: p });
       } catch (err) {
         console.error('Tauri start_scan error:', err);
         throw err;
@@ -145,12 +146,17 @@ export class TauriBridge {
         const host = targets[index];
         const isFast = Math.random() > 0.3;
         const latency = isFast ? Math.floor(20 + Math.random() * 60) : Math.floor(140 + Math.random() * 150);
-        const status = latency < 90 ? 'alive' : latency < 200 ? 'slow' : 'timeout';
+        const jitter = p > 1 ? (isFast ? Math.floor(2 + Math.random() * 18) : Math.floor(25 + Math.random() * 60)) : undefined;
+        const loss = p > 1 ? (isFast ? 0 : Math.floor(Math.random() * 3) * 10) : undefined;
+        const status = loss === 0 && (jitter ?? 0) <= 25 && latency < 140 ? 'alive' : latency < 220 ? 'slow' : 'timeout';
 
         this.emitMock('scan_result', {
           host,
           latency_ms: latency,
           status,
+          jitter_ms: jitter,
+          loss_pct: loss,
+          samples: p,
         });
         index++;
       }, 150);
@@ -272,9 +278,25 @@ export class TauriBridge {
     }
   }
 
-  static async onScanResult(callback: (data: { host: string; latency_ms: number; status: string }) => void): Promise<UnlistenFn> {
+  static async onScanResult(
+    callback: (data: {
+      host: string;
+      latency_ms: number;
+      status: string;
+      jitter_ms?: number;
+      loss_pct?: number;
+      samples?: number;
+    }) => void
+  ): Promise<UnlistenFn> {
     if (this.checkIsTauri()) {
-      return await listen<{ host: string; latency_ms: number; status: string }>('scan_result', (event) => {
+      return await listen<{
+        host: string;
+        latency_ms: number;
+        status: string;
+        jitter_ms?: number;
+        loss_pct?: number;
+        samples?: number;
+      }>('scan_result', (event) => {
         callback(event.payload);
       });
     } else {
