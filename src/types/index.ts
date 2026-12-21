@@ -59,6 +59,9 @@ export interface ScanTargetResult {
   host: string;
   port: number;
   latencyMs: number | null;
+  jitterMs?: number | null;
+  lossPct?: number | null;
+  samples?: number | null;
   status: 'pending' | 'alive' | 'slow' | 'timeout' | 'blocked';
   operator?: 'IAM' | 'Orange' | 'Inwi' | 'Cloudflare' | 'Google';
 }
