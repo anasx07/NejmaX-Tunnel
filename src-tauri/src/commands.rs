@@ -569,6 +569,77 @@ pub fn set_bypass_apps(apps: Vec<String>) -> Result<(), String> {
     crate::profile::ProfileManager::save_bypass_apps(&apps)
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RunningApp {
+    pub exe: String,
+    pub title: String,
+}
+
+/// Lists currently open desktop applications (processes that own a visible window), de-duplicated by .exe name.
+#[tauri::command]
+pub async fn list_running_apps() -> Result<Vec<RunningApp>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let script = "Get-Process | Where-Object { $_.MainWindowTitle -ne '' } | Select-Object ProcessName,MainWindowTitle | ConvertTo-Json -Compress";
+        let out = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|e| format!("Failed to list running apps: {}", e))?;
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if text.is_empty() {
+            return Ok(Vec::new());
+        }
+        let val: Value = serde_json::from_str(&text).map_err(|e| format!("Invalid process list: {}", e))?;
+        let items: Vec<Value> = match val {
+            Value::Array(a) => a,
+            other => vec![other],
+        };
+        let mut seen = std::collections::HashSet::new();
+        let mut apps = Vec::new();
+        for item in items {
+            let name = item.get("ProcessName").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if name.is_empty() {
+                continue;
+            }
+            let exe = format!("{}.exe", name);
+            if !seen.insert(exe.to_ascii_lowercase()) {
+                continue;
+            }
+            let title = item
+                .get("MainWindowTitle")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            apps.push(RunningApp { exe, title });
+        }
+        apps.sort_by(|a, b| a.exe.to_ascii_lowercase().cmp(&b.exe.to_ascii_lowercase()));
+        Ok(apps)
+    })
+    .await
+    .map_err(|e| format!("Task error: {}", e))?
+}
+
+/// Opens a native Windows file picker for an executable and returns its file name (e.g. `efootball.exe`).
+#[tauri::command]
+pub async fn browse_executable() -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Filter = 'Applications (*.exe)|*.exe'; $d.Title = 'Select application'; if ($d.ShowDialog() -eq 'OK') { Split-Path $d.FileName -Leaf }";
+        let out = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-STA", "-Command", script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|e| format!("Failed to open file picker: {}", e))?;
+        let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        Ok(if name.is_empty() { None } else { Some(name) })
+    })
+    .await
+    .map_err(|e| format!("Task error: {}", e))?
+}
+
 #[tauri::command]
 pub fn get_split_mode() -> String {
     crate::profile::ProfileManager::load_split_mode()

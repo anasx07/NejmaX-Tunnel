@@ -223,6 +223,25 @@ export class TauriBridge {
     }
   }
 
+  static async listRunningApps(): Promise<{ exe: string; title: string }[]> {
+    if (this.checkIsTauri()) {
+      return await invoke<{ exe: string; title: string }[]>('list_running_apps');
+    }
+    return [
+      { exe: 'chrome.exe', title: 'Google Chrome' },
+      { exe: 'Discord.exe', title: 'Discord' },
+      { exe: 'steam.exe', title: 'Steam' },
+      { exe: 'eFootball.exe', title: 'eFootball' },
+    ];
+  }
+
+  static async browseExecutable(): Promise<string | null> {
+    if (this.checkIsTauri()) {
+      return await invoke<string | null>('browse_executable');
+    }
+    return null;
+  }
+
   static async getSplitMode(): Promise<'exclude' | 'include'> {
     if (this.checkIsTauri()) {
       const m = await invoke<string>('get_split_mode');
