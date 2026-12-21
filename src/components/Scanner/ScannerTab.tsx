@@ -14,7 +14,14 @@ import {
   Sparkles,
   Gamepad2,
   Zap,
+  Plus,
+  RotateCcw,
+  BookmarkPlus,
+  BookmarkCheck,
+  X,
 } from 'lucide-react';
+
+const SAVED_CLEAN_IPS_KEY = 'nejmax_iam_clean_ips';
 
 // Proven Cloudflare subnets that work reliably on Maroc Telecom (IAM) *6
 const IAM_STAR6_SUBNETS: Array<[number, number, number]> = [
@@ -204,6 +211,60 @@ export const ScannerTab: React.FC = () => {
   const [isScanning, setIsScanning] = useState<boolean>(false);
   const [results, setResults] = useState<ScanTargetResult[]>([]);
   const [copiedHost, setCopiedHost] = useState<string | null>(null);
+  const [savedCleanIps, setSavedCleanIps] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(SAVED_CLEAN_IPS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.every((x) => typeof x === 'string')) {
+          return parsed;
+        }
+      }
+    } catch {
+      // fallback to hardcoded defaults
+    }
+    return [...IAM_GOLDEN_SEEDS];
+  });
+  const [newCleanIp, setNewCleanIp] = useState<string>('');
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SAVED_CLEAN_IPS_KEY, JSON.stringify(savedCleanIps));
+    } catch {
+      // ignore storage errors
+    }
+  }, [savedCleanIps]);
+
+  const addToCleanIpList = (host: string) => {
+    const cleaned = host.trim();
+    if (!cleaned) return;
+    setSavedCleanIps((prev) => {
+      if (prev.includes(cleaned)) return prev;
+      addLog(`Saved [${cleaned}] to Clean IP List`, 'info');
+      return [cleaned, ...prev];
+    });
+  };
+
+  const removeFromCleanIpList = (host: string) => {
+    setSavedCleanIps((prev) => prev.filter((ip) => ip !== host));
+  };
+
+  const resetCleanIpList = () => {
+    setSavedCleanIps([...IAM_GOLDEN_SEEDS]);
+    addLog('Restored default hardcoded IAM *6 Clean IP List', 'info');
+  };
+
+  const handleAddCleanIpSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = newCleanIp.trim();
+    if (!cleaned) return;
+    if (savedCleanIps.includes(cleaned)) {
+      addLog(`[${cleaned}] is already in your Clean IP List`, 'warn');
+      return;
+    }
+    addToCleanIpList(cleaned);
+    setNewCleanIp('');
+  };
 
   useEffect(() => {
     let unlisten: (() => void) | null = null;
@@ -401,7 +462,95 @@ export const ScannerTab: React.FC = () => {
         </div>
       </div>
 
-      {/* Presets & Generators */}
+      {/* Persistent Saved Clean IP List (separated from Generated IPs) */}
+      <div className="bg-[#111113] border border-zinc-800/90 rounded-xl p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
+              <BookmarkCheck className="w-3.5 h-3.5 text-emerald-400" />
+              My Clean IP List ({savedCleanIps.length})
+            </h3>
+            <p className="text-[11px] text-zinc-500 mt-0.5">
+              Saved separately from generated IPs — persists across restarts
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setCustomTargets(savedCleanIps.join('\n'));
+                setResults([]);
+                addLog(`Loaded ${savedCleanIps.length} saved Clean IPs into scanner`, 'info');
+              }}
+              disabled={isScanning || savedCleanIps.length === 0}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] font-medium text-zinc-200 transition cursor-pointer disabled:opacity-50"
+            >
+              <Play className="w-3 h-3 text-emerald-400" />
+              Load into Scanner
+            </button>
+            <button
+              type="button"
+              onClick={resetCleanIpList}
+              title="Restore default hardcoded IAM *6 Clean IPs"
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] font-medium text-zinc-400 hover:text-zinc-200 transition cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              Reset Default
+            </button>
+          </div>
+        </div>
+
+        <form onSubmit={handleAddCleanIpSubmit} className="flex items-center gap-2">
+          <input
+            type="text"
+            value={newCleanIp}
+            onChange={(e) => setNewCleanIp(e.target.value)}
+            placeholder="Add Clean IP manually (e.g. 104.18.23.1)"
+            className="flex-1 bg-[#09090B] border border-zinc-800/90 rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-zinc-600"
+          />
+          <button
+            type="submit"
+            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-medium transition cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Add IP
+          </button>
+        </form>
+
+        <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto pt-0.5">
+          {savedCleanIps.length === 0 ? (
+            <span className="text-[11px] text-zinc-500">
+              List is empty. Add an IP above or click &quot;Reset Default&quot;.
+            </span>
+          ) : (
+            savedCleanIps.map((ip) => (
+              <span
+                key={ip}
+                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[#09090B] border border-zinc-800 text-[11px] font-mono text-zinc-200"
+              >
+                <button
+                  type="button"
+                  onClick={() => applyAsServer(ip)}
+                  title="Use as active profile server IP"
+                  className="hover:text-emerald-400 transition cursor-pointer"
+                >
+                  {ip}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => removeFromCleanIpList(ip)}
+                  title={`Remove ${ip} from Clean IP List`}
+                  className="text-zinc-600 hover:text-rose-400 transition cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            ))
+          )}
+        </div>
+      </div>
+
+      {/* Presets & Generators (Temporary Workspace) */}
       <div className="bg-[#111113] border border-zinc-800/90 rounded-xl p-4">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
           <span className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
@@ -628,6 +777,32 @@ export const ScannerTab: React.FC = () => {
                     </div>
 
                     <div className="flex items-center gap-1">
+                      <button
+                        onClick={() => addToCleanIpList(res.host)}
+                        disabled={savedCleanIps.includes(res.host)}
+                        className={`flex items-center gap-1 px-2 py-1 rounded-md border text-[10px] font-medium transition ${
+                          savedCleanIps.includes(res.host)
+                            ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25 cursor-default'
+                            : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-emerald-400 border-zinc-800 cursor-pointer'
+                        }`}
+                        title={
+                          savedCleanIps.includes(res.host)
+                            ? 'Already in your Clean IP List'
+                            : 'Send to My Clean IP List'
+                        }
+                      >
+                        {savedCleanIps.includes(res.host) ? (
+                          <>
+                            <BookmarkCheck className="w-3 h-3" />
+                            <span>Saved</span>
+                          </>
+                        ) : (
+                          <>
+                            <BookmarkPlus className="w-3 h-3" />
+                            <span>Save</span>
+                          </>
+                        )}
+                      </button>
                       <button
                         onClick={() => applyAsServer(res.host)}
                         className="px-2 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-zinc-100 border border-zinc-800 text-[10px] font-medium transition cursor-pointer"
