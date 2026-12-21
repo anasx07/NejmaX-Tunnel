@@ -49,7 +49,7 @@ impl IpScanner {
         sni: Option<String>,
     ) -> Vec<ScanResult> {
         let probe_count = probes.clamp(1, 20);
-        let max_concurrent = if probe_count > 1 { 15 } else { 25 };
+        let max_concurrent = if probe_count > 1 { 1 } else { 25 };
         let semaphore = Arc::new(Semaphore::new(max_concurrent));
         let trace_host = Arc::new(
             sni.map(|s| s.trim().to_string())
@@ -244,9 +244,9 @@ fn probe_cloudflare_colo(
     tls_cfg: Arc<ClientConfig>,
 ) -> Option<String> {
     let addr: SocketAddr = (host, port).to_socket_addrs().ok()?.next()?;
-    let tcp = StdTcpStream::connect_timeout(&addr, Duration::from_millis(1500)).ok()?;
-    let _ = tcp.set_read_timeout(Some(Duration::from_millis(1500)));
-    let _ = tcp.set_write_timeout(Some(Duration::from_millis(1500)));
+    let tcp = StdTcpStream::connect_timeout(&addr, Duration::from_millis(2500)).ok()?;
+    let _ = tcp.set_read_timeout(Some(Duration::from_millis(2500)));
+    let _ = tcp.set_write_timeout(Some(Duration::from_millis(2500)));
 
     let sni_name = if host.parse::<std::net::IpAddr>().is_ok() {
         trace_host
