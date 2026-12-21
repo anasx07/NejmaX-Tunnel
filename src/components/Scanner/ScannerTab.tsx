@@ -140,7 +140,7 @@ const CF_ANYCAST_RANGES: Array<[number, number, number, number]> = [
 ];
 
 function generateIamStar6Ips(count = 30): string[] {
-  const ips = new Set<string>(IAM_GOLDEN_SEEDS.slice(0, Math.min(8, count)));
+  const ips = new Set<string>();
   while (ips.size < count) {
     const [a, b, c] =
       IAM_STAR6_SUBNETS[Math.floor(Math.random() * IAM_STAR6_SUBNETS.length)];
@@ -250,7 +250,7 @@ const PRESETS = [
 type ScannerSubTab = 'saved' | 'discover';
 
 export const ScannerTab: React.FC = () => {
-  const { activeProfile, updateProfile, addLog } = useTunnel();
+  const { activeProfile, updateProfile, addLog, tunnelState } = useTunnel();
   const [subTab, setSubTab] = useState<ScannerSubTab>('saved');
   const [selectedPreset, setSelectedPreset] = useState<number>(0);
   const [customTargets, setCustomTargets] = useState<string>(() =>
@@ -504,6 +504,13 @@ export const ScannerTab: React.FC = () => {
           )}
         </div>
       </div>
+
+      {/* Warn if VPN is connected (TUN intercepts probes -> fake 0-1ms pings) */}
+      {tunnelState === 'connected' && (
+        <div className="rounded-lg bg-amber-500/10 border border-amber-500/25 px-3.5 py-2 text-xs text-amber-300">
+          VPN is currently connected — disconnect before scanning so pings, jitter, and PoP cities reflect your real network instead of local 0–1ms TUN responses.
+        </div>
+      )}
 
       {/* Sub-Tab Bar (Strictly separates Saved Clean IPs from Generated / Temporary Targets) */}
       <div className="flex items-center justify-between gap-3 border-b border-zinc-800/80">
