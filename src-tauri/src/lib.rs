@@ -104,6 +104,8 @@ pub fn run() {
             commands::set_bypass_domains,
             commands::get_bypass_apps,
             commands::set_bypass_apps,
+            commands::list_running_apps,
+            commands::browse_executable,
             commands::get_split_mode,
             commands::set_split_mode,
             commands::test_ping,
