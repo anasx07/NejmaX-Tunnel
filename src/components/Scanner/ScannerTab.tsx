@@ -62,6 +62,26 @@ const IAM_GOLDEN_SEEDS = [
   '188.114.99.20',
 ];
 
+const NEAR_EUROPE_MA_COLOS = new Set([
+  'MRS',
+  'MAD',
+  'LIS',
+  'BCN',
+  'CMN',
+  'RAK',
+  'TNG',
+  'CDG',
+  'LYS',
+  'BOD',
+]);
+
+const CF_ANYCAST_RANGES: Array<[number, number, number, number]> = [
+  [104, 16, 31, 254],
+  [172, 64, 67, 254],
+  [162, 159, 159, 254],
+  [188, 114, 114, 99],
+];
+
 function generateIamStar6Ips(count = 30): string[] {
   const ips = new Set<string>(IAM_GOLDEN_SEEDS.slice(0, Math.min(8, count)));
   while (ips.size < count) {
@@ -72,26 +92,6 @@ function generateIamStar6Ips(count = 30): string[] {
   }
   return Array.from(ips);
 }
-
-const NEAR_EUROPE_MA_COLOS = new Set([
-  'MRS', // Marseille (Oracle VPS region)
-  'MAD', // Madrid
-  'LIS', // Lisbon
-  'BCN', // Barcelona
-  'CMN', // Casablanca
-  'RAK', // Marrakech
-  'TNG', // Tangier
-  'CDG', // Paris
-  'LYS', // Lyon
-  'BOD', // Bordeaux
-]);
-
-const CF_ANYCAST_RANGES: Array<[number, number, number, number]> = [
-  [104, 16, 31, 254],
-  [172, 64, 67, 254],
-  [162, 159, 159, 254],
-  [188, 114, 114, 99],
-];
 
 function generateFreshCloudflareIps(count = 50): string[] {
   const ips = new Set<string>();
@@ -109,13 +109,7 @@ function generateFreshCloudflareIps(count = 50): string[] {
 
 const PRESETS = [
   {
-    name: 'IAM *6 Clean IPs (Verified)',
-    operator: 'IAM',
-    targets: IAM_GOLDEN_SEEDS,
-  },
-  {
-    name: 'Cloudflare Extended (50+)',
-    operator: 'Cloudflare',
+    name: 'Cloudflare (50+)',
     targets: [
       ...IAM_GOLDEN_SEEDS,
       '104.18.89.102',
@@ -149,8 +143,7 @@ const PRESETS = [
     ],
   },
   {
-    name: 'Google Clean IPs',
-    operator: 'Google',
+    name: 'Google',
     targets: [
       '216.239.32.10',
       '216.239.34.21',
@@ -163,20 +156,7 @@ const PRESETS = [
     ],
   },
   {
-    name: 'Orange *6 SNIs',
-    operator: 'Orange',
-    targets: [
-      'vpn.example.com',
-      'live.vodafone.com',
-      'orange.ma',
-      'pass.orange.ma',
-      'speedtest.net',
-      'api.orange.com',
-    ],
-  },
-  {
     name: 'IAM *6 SNIs',
-    operator: 'IAM',
     targets: [
       'instagram.com',
       'cdninstagram.com',
@@ -187,8 +167,18 @@ const PRESETS = [
     ],
   },
   {
+    name: 'Orange *6 SNIs',
+    targets: [
+      'vpn.example.com',
+      'live.vodafone.com',
+      'orange.ma',
+      'pass.orange.ma',
+      'speedtest.net',
+      'api.orange.com',
+    ],
+  },
+  {
     name: 'Inwi *6 SNIs',
-    operator: 'Inwi',
     targets: [
       'v16-webapp-prime.tiktokcdn.com',
       'tiktokcdn.com',
@@ -200,17 +190,22 @@ const PRESETS = [
   },
 ];
 
+type ScannerSubTab = 'saved' | 'discover';
+
 export const ScannerTab: React.FC = () => {
   const { activeProfile, updateProfile, addLog } = useTunnel();
+  const [subTab, setSubTab] = useState<ScannerSubTab>('saved');
   const [selectedPreset, setSelectedPreset] = useState<number>(0);
-  const [customTargets, setCustomTargets] = useState<string>(
-    PRESETS[0].targets.join('\n')
+  const [customTargets, setCustomTargets] = useState<string>(() =>
+    generateIamStar6Ips(30).join('\n')
   );
   const [targetPort, setTargetPort] = useState<number>(443);
   const [scanMode, setScanMode] = useState<'quick' | 'gaming'>('gaming');
   const [isScanning, setIsScanning] = useState<boolean>(false);
   const [results, setResults] = useState<ScanTargetResult[]>([]);
+  const [lastScanSource, setLastScanSource] = useState<ScannerSubTab | null>(null);
   const [copiedHost, setCopiedHost] = useState<string | null>(null);
+
   const [savedCleanIps, setSavedCleanIps] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem(SAVED_CLEAN_IPS_KEY);
@@ -221,7 +216,7 @@ export const ScannerTab: React.FC = () => {
         }
       }
     } catch {
-      // fallback to hardcoded defaults
+      // fallback
     }
     return [...IAM_GOLDEN_SEEDS];
   });
@@ -231,40 +226,9 @@ export const ScannerTab: React.FC = () => {
     try {
       localStorage.setItem(SAVED_CLEAN_IPS_KEY, JSON.stringify(savedCleanIps));
     } catch {
-      // ignore storage errors
+      // ignore
     }
   }, [savedCleanIps]);
-
-  const addToCleanIpList = (host: string) => {
-    const cleaned = host.trim();
-    if (!cleaned) return;
-    setSavedCleanIps((prev) => {
-      if (prev.includes(cleaned)) return prev;
-      addLog(`Saved [${cleaned}] to Clean IP List`, 'info');
-      return [cleaned, ...prev];
-    });
-  };
-
-  const removeFromCleanIpList = (host: string) => {
-    setSavedCleanIps((prev) => prev.filter((ip) => ip !== host));
-  };
-
-  const resetCleanIpList = () => {
-    setSavedCleanIps([...IAM_GOLDEN_SEEDS]);
-    addLog('Restored default hardcoded IAM *6 Clean IP List', 'info');
-  };
-
-  const handleAddCleanIpSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleaned = newCleanIp.trim();
-    if (!cleaned) return;
-    if (savedCleanIps.includes(cleaned)) {
-      addLog(`[${cleaned}] is already in your Clean IP List`, 'warn');
-      return;
-    }
-    addToCleanIpList(cleaned);
-    setNewCleanIp('');
-  };
 
   useEffect(() => {
     let unlisten: (() => void) | null = null;
@@ -314,28 +278,15 @@ export const ScannerTab: React.FC = () => {
     });
   }, [results]);
 
-  const handleSelectPreset = (idx: number) => {
-    setSelectedPreset(idx);
-    setCustomTargets(PRESETS[idx].targets.join('\n'));
-    setResults([]);
-  };
-
-  const handleStartScan = async () => {
-    const lines = Array.from(
-      new Set(
-        customTargets
-          .split('\n')
-          .map((l) => l.trim())
-          .filter((l) => l.length > 0)
-      )
-    );
-
-    if (lines.length === 0) return;
+  const runScan = async (targets: string[], source: ScannerSubTab) => {
+    const unique = Array.from(new Set(targets.map((t) => t.trim()).filter(Boolean)));
+    if (unique.length === 0) return;
 
     const probes = scanMode === 'gaming' ? 10 : 1;
+    setLastScanSource(source);
     setIsScanning(true);
     setResults(
-      lines.map((h) => ({
+      unique.map((h) => ({
         id: h,
         host: h,
         port: targetPort,
@@ -343,27 +294,28 @@ export const ScannerTab: React.FC = () => {
         jitterMs: null,
         lossPct: null,
         samples: probes,
+        colo: null,
         status: 'pending',
       }))
     );
 
     addLog(
       scanMode === 'gaming'
-        ? `Started Gaming Jitter Scan (${probes}x probes/IP) on ${lines.length} targets (port ${targetPort})...`
-        : `Started Quick Scan on ${lines.length} targets (port ${targetPort})...`,
+        ? `Gaming Jitter Scan (${probes}x) on ${unique.length} ${source === 'saved' ? 'saved' : 'generated'} targets...`
+        : `Quick Scan on ${unique.length} ${source === 'saved' ? 'saved' : 'generated'} targets...`,
       'info'
     );
 
     try {
-      await TauriBridge.startScan(lines, targetPort, probes, activeProfile?.sni);
+      await TauriBridge.startScan(unique, targetPort, probes, activeProfile?.sni);
       if (TauriBridge.checkIsTauri()) {
         setIsScanning(false);
-        addLog('Scanner completed target sweep.', 'info');
+        addLog('Scanner completed.', 'info');
       } else {
         setTimeout(() => {
           setIsScanning(false);
-          addLog('Scanner completed target sweep.', 'info');
-        }, lines.length * 160 + 400);
+          addLog('Scanner completed.', 'info');
+        }, unique.length * 160 + 400);
       }
     } catch (err: any) {
       setIsScanning(false);
@@ -371,9 +323,41 @@ export const ScannerTab: React.FC = () => {
     }
   };
 
-  const handleStopScan = () => {
-    setIsScanning(false);
-    addLog('Scanner stopped by user.', 'warn');
+  const handlePrimaryScan = () => {
+    if (subTab === 'saved') {
+      runScan(savedCleanIps, 'saved');
+    } else {
+      runScan(customTargets.split('\n'), 'discover');
+    }
+  };
+
+  const handleAddCleanIpSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = newCleanIp.trim();
+    if (!cleaned) return;
+    if (savedCleanIps.includes(cleaned)) {
+      addLog(`[${cleaned}] is already in My Clean IPs`, 'warn');
+      return;
+    }
+    setSavedCleanIps((prev) => [cleaned, ...prev]);
+    addLog(`Added [${cleaned}] to My Clean IPs`, 'info');
+    setNewCleanIp('');
+  };
+
+  const addToCleanIpList = (host: string) => {
+    const cleaned = host.trim();
+    if (!cleaned || savedCleanIps.includes(cleaned)) return;
+    setSavedCleanIps((prev) => [cleaned, ...prev]);
+    addLog(`Saved [${cleaned}] to My Clean IPs`, 'info');
+  };
+
+  const removeFromCleanIpList = (host: string) => {
+    setSavedCleanIps((prev) => prev.filter((ip) => ip !== host));
+  };
+
+  const resetCleanIpList = () => {
+    setSavedCleanIps([...IAM_GOLDEN_SEEDS]);
+    addLog('Restored default IAM *6 Clean IPs', 'info');
   };
 
   const applyAsServer = (host: string) => {
@@ -404,15 +388,14 @@ export const ScannerTab: React.FC = () => {
         <div>
           <h2 className="text-lg font-semibold tracking-tight text-zinc-100 flex items-center gap-2">
             <Radar className="w-5 h-5 text-zinc-300" />
-            <span>Clean IP &amp; Gaming Scanner</span>
+            <span>Clean IP Scanner</span>
           </h2>
           <p className="text-xs text-zinc-500 mt-0.5">
-            Find low-jitter, 0% packet-loss IAM *6 Clean IPs for eFootball &amp; browsing
+            Find low-jitter, 0% loss Cloudflare IPs and closest PoP routes
           </p>
         </div>
 
         <div className="flex items-center gap-2">
-          {/* Scan Mode Segmented Control */}
           <div className="inline-flex items-center p-0.5 rounded-lg bg-[#111113] border border-zinc-800/90">
             <button
               type="button"
@@ -425,7 +408,7 @@ export const ScannerTab: React.FC = () => {
               }`}
             >
               <Zap className="w-3 h-3" />
-              <span>Quick (1x)</span>
+              Quick
             </button>
             <button
               type="button"
@@ -438,255 +421,260 @@ export const ScannerTab: React.FC = () => {
               }`}
             >
               <Gamepad2 className="w-3 h-3" />
-              <span>Gaming Jitter (10x)</span>
+              Gaming (10x)
             </button>
           </div>
 
           {isScanning ? (
             <button
-              onClick={handleStopScan}
-              className="flex items-center justify-center gap-1.5 py-2 px-4 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-medium text-xs transition cursor-pointer"
+              onClick={() => {
+                setIsScanning(false);
+                addLog('Scanner stopped.', 'warn');
+              }}
+              className="flex items-center gap-1.5 py-2 px-4 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-medium text-xs transition cursor-pointer"
             >
               <Square className="w-3.5 h-3.5 fill-current" />
-              <span>Stop</span>
+              Stop
             </button>
           ) : (
             <button
-              onClick={handleStartScan}
-              className="flex items-center justify-center gap-1.5 py-2 px-4 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-medium text-xs transition cursor-pointer"
+              onClick={handlePrimaryScan}
+              className="flex items-center gap-1.5 py-2 px-4 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-medium text-xs transition cursor-pointer"
             >
               <Play className="w-3.5 h-3.5 fill-current" />
-              <span>Start Scan</span>
+              {subTab === 'saved' ? 'Scan Saved IPs' : 'Start Scan'}
             </button>
           )}
         </div>
       </div>
 
-      {/* Persistent Saved Clean IP List (separated from Generated IPs) */}
-      <div className="bg-[#111113] border border-zinc-800/90 rounded-xl p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
-              <BookmarkCheck className="w-3.5 h-3.5 text-emerald-400" />
-              My Clean IP List ({savedCleanIps.length})
-            </h3>
-            <p className="text-[11px] text-zinc-500 mt-0.5">
-              Saved separately from generated IPs — persists across restarts
+      {/* Sub-Tab Bar (Strictly separates Saved Clean IPs from Generated / Temporary Targets) */}
+      <div className="flex items-center justify-between gap-3 border-b border-zinc-800/80">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setSubTab('saved')}
+            className={`px-3.5 py-2 text-xs font-medium border-b-2 transition cursor-pointer -mb-px flex items-center gap-1.5 ${
+              subTab === 'saved'
+                ? 'border-emerald-400 text-zinc-100'
+                : 'border-transparent text-zinc-500 hover:text-zinc-300'
+            }`}
+          >
+            <BookmarkCheck className="w-3.5 h-3.5" />
+            <span>My Clean IPs</span>
+            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-zinc-900 text-zinc-400">
+              {savedCleanIps.length}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('discover')}
+            className={`px-3.5 py-2 text-xs font-medium border-b-2 transition cursor-pointer -mb-px flex items-center gap-1.5 ${
+              subTab === 'discover'
+                ? 'border-emerald-400 text-zinc-100'
+                : 'border-transparent text-zinc-500 hover:text-zinc-300'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Discover &amp; Generate</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2 pb-1.5">
+          <span className="text-[10px] text-zinc-500 uppercase font-medium">Port</span>
+          <select
+            value={targetPort}
+            onChange={(e) => setTargetPort(parseInt(e.target.value, 10))}
+            className="bg-[#111113] border border-zinc-800 rounded-md px-2 py-1 text-xs font-mono text-zinc-200 focus:outline-none focus:border-zinc-600"
+          >
+            <option value={443}>443</option>
+            <option value={80}>80</option>
+            <option value={8080}>8080</option>
+            <option value={8443}>8443</option>
+            <option value={2083}>2083</option>
+          </select>
+        </div>
+      </div>
+
+      {/* Focused Active Workspace Card */}
+      {subTab === 'saved' ? (
+        <div className="bg-[#111113] border border-zinc-800/90 rounded-xl p-4 space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-zinc-400">
+              Your persistent IAM *6 Clean IPs. Click any IP to apply it to your active profile.
             </p>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                setCustomTargets(savedCleanIps.join('\n'));
-                setResults([]);
-                addLog(`Loaded ${savedCleanIps.length} saved Clean IPs into scanner`, 'info');
-              }}
-              disabled={isScanning || savedCleanIps.length === 0}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] font-medium text-zinc-200 transition cursor-pointer disabled:opacity-50"
-            >
-              <Play className="w-3 h-3 text-emerald-400" />
-              Load into Scanner
-            </button>
             <button
               type="button"
               onClick={resetCleanIpList}
-              title="Restore default hardcoded IAM *6 Clean IPs"
-              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] font-medium text-zinc-400 hover:text-zinc-200 transition cursor-pointer"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] font-medium text-zinc-400 hover:text-zinc-200 transition cursor-pointer"
             >
               <RotateCcw className="w-3 h-3" />
               Reset Default
             </button>
           </div>
-        </div>
 
-        <form onSubmit={handleAddCleanIpSubmit} className="flex items-center gap-2">
-          <input
-            type="text"
-            value={newCleanIp}
-            onChange={(e) => setNewCleanIp(e.target.value)}
-            placeholder="Add Clean IP manually (e.g. 104.18.23.1)"
-            className="flex-1 bg-[#09090B] border border-zinc-800/90 rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-zinc-600"
-          />
-          <button
-            type="submit"
-            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-medium transition cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Add IP
-          </button>
-        </form>
-
-        <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto pt-0.5">
-          {savedCleanIps.length === 0 ? (
-            <span className="text-[11px] text-zinc-500">
-              List is empty. Add an IP above or click &quot;Reset Default&quot;.
-            </span>
-          ) : (
-            savedCleanIps.map((ip) => (
-              <span
-                key={ip}
-                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[#09090B] border border-zinc-800 text-[11px] font-mono text-zinc-200"
-              >
-                <button
-                  type="button"
-                  onClick={() => applyAsServer(ip)}
-                  title="Use as active profile server IP"
-                  className="hover:text-emerald-400 transition cursor-pointer"
-                >
-                  {ip}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => removeFromCleanIpList(ip)}
-                  title={`Remove ${ip} from Clean IP List`}
-                  className="text-zinc-600 hover:text-rose-400 transition cursor-pointer"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            ))
-          )}
-        </div>
-      </div>
-
-      {/* Presets & Generators (Temporary Workspace) */}
-      <div className="bg-[#111113] border border-zinc-800/90 rounded-xl p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-          <span className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5 text-zinc-400" />
-            Network Presets
-          </span>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                const iamIps = generateIamStar6Ips(30);
-                setSelectedPreset(0);
-                setCustomTargets(iamIps.join('\n'));
-                setResults([]);
-                addLog('Generated 30 IAM *6 verified-subnet Clean IPs', 'info');
-              }}
-              disabled={isScanning}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 text-[11px] font-medium text-emerald-400 transition cursor-pointer disabled:opacity-50"
-            >
-              <Sparkles className="w-3 h-3" />
-              Generate 30 IAM *6 IPs
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const fresh = generateFreshCloudflareIps(50);
-                setSelectedPreset(1);
-                setCustomTargets(fresh.join('\n'));
-                setResults([]);
-                addLog('Generated 50 random Cloudflare Anycast IPs', 'info');
-              }}
-              disabled={isScanning}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] font-medium text-zinc-300 transition cursor-pointer disabled:opacity-50"
-            >
-              <Sparkles className="w-3 h-3 text-zinc-400" />
-              50 Random CF IPs
-            </button>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap gap-1.5">
-          {PRESETS.map((preset, idx) => (
-            <button
-              key={preset.name}
-              onClick={() => handleSelectPreset(idx)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer border ${
-                selectedPreset === idx
-                  ? 'bg-zinc-800 text-zinc-100 border-zinc-600'
-                  : 'bg-zinc-900/60 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200 border-transparent'
-              }`}
-            >
-              {preset.name}
-            </button>
-          ))}
-        </div>
-
-        {/* Input & Port Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mt-4">
-          <div className="md:col-span-3">
-            <label className="text-xs font-medium text-zinc-400 block mb-1">
-              Targets (one IP or domain per line):
-            </label>
-            <textarea
-              rows={4}
-              value={customTargets}
-              onChange={(e) => setCustomTargets(e.target.value)}
-              className="w-full bg-[#09090B] border border-zinc-800/90 rounded-lg p-3 text-xs font-mono text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-zinc-600"
-              placeholder="e.g. 104.18.37.127&#10;188.114.99.20"
+          <form onSubmit={handleAddCleanIpSubmit} className="flex items-center gap-2">
+            <input
+              type="text"
+              value={newCleanIp}
+              onChange={(e) => setNewCleanIp(e.target.value)}
+              placeholder="Add IP (e.g. 104.18.23.1)"
+              className="flex-1 bg-[#09090B] border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-zinc-600"
             />
-          </div>
+            <button
+              type="submit"
+              className="flex items-center gap-1 px-3 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-xs font-medium transition cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Add
+            </button>
+          </form>
 
-          <div className="flex flex-col justify-between gap-2">
-            <div>
-              <label className="text-xs font-medium text-zinc-400 block mb-1">
-                Target Port:
-              </label>
-              <select
-                value={targetPort}
-                onChange={(e) => setTargetPort(parseInt(e.target.value, 10))}
-                className="w-full bg-[#09090B] border border-zinc-800/90 rounded-lg p-2.5 text-xs font-mono text-zinc-200 focus:outline-none focus:border-zinc-600"
-              >
-                <option value={443}>443 (HTTPS / TLS)</option>
-                <option value={80}>80 (HTTP Direct)</option>
-                <option value={8080}>8080 (Proxy)</option>
-                <option value={8443}>8443 (Alternate TLS)</option>
-                <option value={2083}>2083 (Cloudflare SSL)</option>
-              </select>
-            </div>
-
-            <div className="p-3 rounded-lg bg-[#09090B] border border-zinc-800/80 text-xs">
-              <div className="flex justify-between text-zinc-300 font-mono">
-                <span className="text-zinc-500">Stable:</span>
-                <span className="text-emerald-400 font-semibold">{aliveCount}</span>
-              </div>
-              <div className="flex justify-between text-zinc-300 font-mono mt-0.5">
-                <span className="text-zinc-500">Unstable:</span>
-                <span className="text-amber-400 font-semibold">{slowCount}</span>
-              </div>
-            </div>
+          <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto">
+            {savedCleanIps.length === 0 ? (
+              <span className="text-xs text-zinc-500 py-2">
+                No saved IPs. Add one above or click &quot;Reset Default&quot;.
+              </span>
+            ) : (
+              savedCleanIps.map((ip) => (
+                <span
+                  key={ip}
+                  className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-md bg-[#09090B] border border-zinc-800 text-[11px] font-mono text-zinc-200 hover:border-zinc-700 transition"
+                >
+                  <button
+                    type="button"
+                    onClick={() => applyAsServer(ip)}
+                    title="Use as active profile server IP"
+                    className="hover:text-emerald-400 transition cursor-pointer"
+                  >
+                    {ip}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => removeFromCleanIpList(ip)}
+                    title="Remove"
+                    className="text-zinc-600 hover:text-rose-400 transition cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              ))
+            )}
           </div>
         </div>
-      </div>
+      ) : (
+        <div className="bg-[#111113] border border-zinc-800/90 rounded-xl p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const ips = generateIamStar6Ips(30);
+                  setCustomTargets(ips.join('\n'));
+                  setResults([]);
+                  addLog('Generated 30 IAM *6 subnet IPs', 'info');
+                }}
+                disabled={isScanning}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 text-[11px] font-medium text-emerald-400 transition cursor-pointer disabled:opacity-50"
+              >
+                <Sparkles className="w-3 h-3" />
+                Generate 30 IAM *6
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const ips = generateFreshCloudflareIps(50);
+                  setCustomTargets(ips.join('\n'));
+                  setResults([]);
+                  addLog('Generated 50 random Cloudflare IPs', 'info');
+                }}
+                disabled={isScanning}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] font-medium text-zinc-300 transition cursor-pointer disabled:opacity-50"
+              >
+                50 Random CF
+              </button>
+            </div>
 
-      {/* Results Table */}
+            <div className="flex flex-wrap gap-1">
+              {PRESETS.map((preset, idx) => (
+                <button
+                  key={preset.name}
+                  type="button"
+                  onClick={() => {
+                    setSelectedPreset(idx);
+                    setCustomTargets(preset.targets.join('\n'));
+                    setResults([]);
+                  }}
+                  className={`px-2 py-1 rounded-md text-[11px] font-medium transition cursor-pointer ${
+                    selectedPreset === idx
+                      ? 'bg-zinc-800 text-zinc-100'
+                      : 'text-zinc-500 hover:text-zinc-200 hover:bg-zinc-900'
+                  }`}
+                >
+                  {preset.name}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <textarea
+            rows={4}
+            value={customTargets}
+            onChange={(e) => setCustomTargets(e.target.value)}
+            className="w-full bg-[#09090B] border border-zinc-800 rounded-lg p-3 text-xs font-mono text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-zinc-600"
+            placeholder="One IP or domain per line..."
+          />
+          <p className="text-[11px] text-zinc-500">
+            Temporary scan workspace — does not modify <span className="text-zinc-300">My Clean IPs</span>. Click <span className="text-emerald-400">Save</span> on any result to keep it.
+          </p>
+        </div>
+      )}
+
+      {/* Results Panel */}
       <div className="bg-[#111113] border border-zinc-800/90 rounded-xl overflow-hidden">
-        <div className="p-3 bg-[#09090B]/70 border-b border-zinc-800/90 flex items-center justify-between text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">
-          <span>
-            Scan Results ({results.length}){' '}
-            {scanMode === 'gaming' && (
-              <span className="text-emerald-400 normal-case font-normal ml-1">
-                · sorted by best stability (Loss% → Jitter → Avg)
+        <div className="px-4 py-2.5 bg-[#09090B]/70 border-b border-zinc-800/90 flex items-center justify-between text-[11px]">
+          <div className="flex items-center gap-3">
+            <span className="font-semibold text-zinc-300 uppercase tracking-wider">
+              Results ({results.length})
+            </span>
+            {results.length > 0 && (
+              <span className="font-mono text-zinc-500">
+                <span className="text-emerald-400">{aliveCount}</span> stable ·{' '}
+                <span className="text-amber-400">{slowCount}</span> unstable
               </span>
             )}
-          </span>
-          {isScanning && (
-            <span className="flex items-center gap-1.5 text-zinc-300 font-mono text-[11px] lowercase">
+          </div>
+          {isScanning ? (
+            <span className="flex items-center gap-1.5 text-zinc-300 font-mono">
               <RefreshCw className="w-3 h-3 animate-spin" />
               {scanMode === 'gaming' ? 'probing 10x...' : 'scanning...'}
             </span>
+          ) : (
+            lastScanSource && (
+              <span className="text-zinc-500">
+                {scanMode === 'gaming' ? 'Sorted: Loss% → Jitter → Avg' : 'Sorted: Ping'}
+              </span>
+            )
           )}
         </div>
 
-        <div className="divide-y divide-zinc-800/70 max-h-96 overflow-y-auto">
+        <div className="divide-y divide-zinc-800/60 max-h-[380px] overflow-y-auto">
           {sortedResults.length === 0 ? (
-            <div className="p-8 text-center text-zinc-500 text-xs">
-              Click &quot;Generate 30 IAM *6 IPs&quot; then &quot;Start Scan&quot; to find the lowest-jitter IP for eFootball
+            <div className="p-10 text-center text-zinc-500 text-xs">
+              {subTab === 'saved'
+                ? 'Click "Scan Saved IPs" to benchmark your Clean IP list'
+                : 'Generate or paste IPs above, then click "Start Scan"'}
             </div>
           ) : (
             sortedResults.map((res) => {
               const isAlive = res.status === 'alive';
               const isSlow = res.status === 'slow';
               const showGaming = scanMode === 'gaming' || res.jitterMs !== null;
+              const isSaved = savedCleanIps.includes(res.host);
               return (
                 <div
                   key={res.host}
-                  className="p-3 flex flex-wrap items-center justify-between gap-3 hover:bg-zinc-900/50 transition text-xs"
+                  className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 hover:bg-zinc-900/50 transition text-xs"
                 >
                   <div className="flex items-center gap-2.5">
                     {res.status === 'pending' ? (
@@ -698,129 +686,112 @@ export const ScannerTab: React.FC = () => {
                     ) : (
                       <XCircle className="w-4 h-4 text-zinc-600 shrink-0" />
                     )}
-                    <div>
-                      <span className="font-mono font-semibold text-zinc-200">
-                        {res.host}
+                    <span className="font-mono font-medium text-zinc-200">{res.host}</span>
+                    {res.colo && (
+                      <span
+                        title={
+                          NEAR_EUROPE_MA_COLOS.has(res.colo)
+                            ? `Cloudflare PoP: ${res.colo} (Close to Morocco / Oracle EU)`
+                            : `Cloudflare PoP: ${res.colo} (Distant route)`
+                        }
+                        className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-semibold border ${
+                          NEAR_EUROPE_MA_COLOS.has(res.colo)
+                            ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25'
+                            : 'bg-zinc-900 text-zinc-400 border-zinc-800'
+                        }`}
+                      >
+                        {res.colo}
                       </span>
-                      <span className="text-zinc-600 text-[10px] ml-1.5 font-mono">
-                        :{res.port}
-                      </span>
-                      {res.colo && (
-                        <span
-                          title={
-                            NEAR_EUROPE_MA_COLOS.has(res.colo)
-                              ? `Cloudflare PoP: ${res.colo} (Close to Morocco / Oracle EU)`
-                              : `Cloudflare PoP: ${res.colo} (Distant route)`
-                          }
-                          className={`ml-2 inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-mono font-semibold border ${
-                            NEAR_EUROPE_MA_COLOS.has(res.colo)
-                              ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25'
-                              : 'bg-zinc-900 text-zinc-400 border-zinc-800'
-                          }`}
-                        >
-                          {res.colo}
-                        </span>
-                      )}
-                    </div>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-3">
                     {showGaming && res.status !== 'pending' && (
                       <>
-                        <div className="text-right">
+                        <div className="text-right w-11">
                           <div className="text-[9px] text-zinc-500 uppercase">Jitter</div>
                           <div
-                            className={`font-mono font-semibold text-xs ${
-                              res.jitterMs !== null && res.jitterMs !== undefined && res.jitterMs <= 15
+                            className={`font-mono font-semibold ${
+                              res.jitterMs != null && res.jitterMs <= 15
                                 ? 'text-emerald-400'
-                                : res.jitterMs !== null && res.jitterMs !== undefined && res.jitterMs <= 35
+                                : res.jitterMs != null && res.jitterMs <= 35
                                 ? 'text-amber-400'
                                 : 'text-rose-400'
                             }`}
                           >
-                            {res.jitterMs !== null && res.jitterMs !== undefined ? `${res.jitterMs}ms` : '--'}
+                            {res.jitterMs != null ? `${res.jitterMs}ms` : '--'}
                           </div>
                         </div>
-
-                        <div className="text-right">
+                        <div className="text-right w-9">
                           <div className="text-[9px] text-zinc-500 uppercase">Loss</div>
                           <div
-                            className={`font-mono font-semibold text-xs ${
+                            className={`font-mono font-semibold ${
                               res.lossPct === 0
                                 ? 'text-emerald-400'
-                                : res.lossPct !== null && res.lossPct !== undefined && res.lossPct <= 20
+                                : res.lossPct != null && res.lossPct <= 20
                                 ? 'text-amber-400'
                                 : 'text-rose-400'
                             }`}
                           >
-                            {res.lossPct !== null && res.lossPct !== undefined ? `${res.lossPct}%` : '--'}
+                            {res.lossPct != null ? `${res.lossPct}%` : '--'}
                           </div>
                         </div>
                       </>
                     )}
 
-                    <div className="text-right min-w-[44px]">
+                    <div className="text-right w-12">
                       <div className="text-[9px] text-zinc-500 uppercase">
                         {showGaming ? 'Avg' : 'Ping'}
                       </div>
                       <div
-                        className={`font-mono font-semibold text-xs ${
-                          res.latencyMs !== null && res.latencyMs < 90
+                        className={`font-mono font-semibold ${
+                          res.latencyMs != null && res.latencyMs < 90
                             ? 'text-emerald-400'
-                            : res.latencyMs !== null && res.latencyMs < 180
+                            : res.latencyMs != null && res.latencyMs < 180
                             ? 'text-amber-400'
                             : 'text-zinc-500'
                         }`}
                       >
-                        {res.latencyMs !== null && res.latencyMs < 999 ? `${res.latencyMs}ms` : '--'}
+                        {res.latencyMs != null && res.latencyMs < 999 ? `${res.latencyMs}ms` : '--'}
                       </div>
                     </div>
 
                     <div className="flex items-center gap-1">
                       <button
                         onClick={() => addToCleanIpList(res.host)}
-                        disabled={savedCleanIps.includes(res.host)}
+                        disabled={isSaved}
                         className={`flex items-center gap-1 px-2 py-1 rounded-md border text-[10px] font-medium transition ${
-                          savedCleanIps.includes(res.host)
+                          isSaved
                             ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25 cursor-default'
                             : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-emerald-400 border-zinc-800 cursor-pointer'
                         }`}
-                        title={
-                          savedCleanIps.includes(res.host)
-                            ? 'Already in your Clean IP List'
-                            : 'Send to My Clean IP List'
-                        }
+                        title={isSaved ? 'Saved in My Clean IPs' : 'Save to My Clean IPs'}
                       >
-                        {savedCleanIps.includes(res.host) ? (
-                          <>
-                            <BookmarkCheck className="w-3 h-3" />
-                            <span>Saved</span>
-                          </>
+                        {isSaved ? (
+                          <BookmarkCheck className="w-3 h-3" />
                         ) : (
-                          <>
-                            <BookmarkPlus className="w-3 h-3" />
-                            <span>Save</span>
-                          </>
+                          <BookmarkPlus className="w-3 h-3" />
                         )}
+                        <span>{isSaved ? 'Saved' : 'Save'}</span>
                       </button>
                       <button
                         onClick={() => applyAsServer(res.host)}
-                        className="px-2 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-zinc-100 border border-zinc-800 text-[10px] font-medium transition cursor-pointer"
-                        title="Set as active profile server IP"
+                        className="px-2 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 text-[10px] font-medium transition cursor-pointer"
+                        title="Use as active profile server IP"
                       >
                         Use IP
                       </button>
                       <button
                         onClick={() => applyAsSni(res.host)}
-                        className="px-2 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-zinc-100 border border-zinc-800 text-[10px] font-medium transition cursor-pointer"
-                        title="Set as active profile SNI"
+                        className="px-2 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 border border-zinc-800 text-[10px] font-medium transition cursor-pointer"
+                        title="Use as SNI"
                       >
-                        Use SNI
+                        SNI
                       </button>
                       <button
                         onClick={() => copyHost(res.host)}
                         className="p-1 rounded-md bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100 border border-zinc-800 transition cursor-pointer"
-                        title="Copy host"
+                        title="Copy"
                       >
                         {copiedHost === res.host ? (
                           <Check className="w-3 h-3 text-emerald-400" />
