@@ -126,17 +126,18 @@ export class TauriBridge {
     }
   }
 
-  static async startScan(targets: string[], port?: number, probes?: number): Promise<void> {
+  static async startScan(targets: string[], port?: number, probes?: number, sni?: string): Promise<void> {
     const p = probes || 1;
     if (this.checkIsTauri()) {
       try {
-        await invoke('start_scan', { targets, port: port || 443, probes: p });
+        await invoke('start_scan', { targets, port: port || 443, probes: p, sni: sni || null });
       } catch (err) {
         console.error('Tauri start_scan error:', err);
         throw err;
       }
     } else {
       // Mock scanner emitting results progressively
+      const mockColos = ['MRS', 'MAD', 'LIS', 'CMN', 'CDG', 'LHR'];
       let index = 0;
       const interval = setInterval(() => {
         if (index >= targets.length) {
@@ -149,6 +150,7 @@ export class TauriBridge {
         const jitter = p > 1 ? (isFast ? Math.floor(2 + Math.random() * 18) : Math.floor(25 + Math.random() * 60)) : undefined;
         const loss = p > 1 ? (isFast ? 0 : Math.floor(Math.random() * 3) * 10) : undefined;
         const status = loss === 0 && (jitter ?? 0) <= 25 && latency < 140 ? 'alive' : latency < 220 ? 'slow' : 'timeout';
+        const colo = port === 443 || !port ? mockColos[Math.floor(Math.random() * mockColos.length)] : undefined;
 
         this.emitMock('scan_result', {
           host,
@@ -157,6 +159,7 @@ export class TauriBridge {
           jitter_ms: jitter,
           loss_pct: loss,
           samples: p,
+          colo,
         });
         index++;
       }, 150);
@@ -286,6 +289,7 @@ export class TauriBridge {
       jitter_ms?: number;
       loss_pct?: number;
       samples?: number;
+      colo?: string;
     }) => void
   ): Promise<UnlistenFn> {
     if (this.checkIsTauri()) {
@@ -296,6 +300,7 @@ export class TauriBridge {
         jitter_ms?: number;
         loss_pct?: number;
         samples?: number;
+        colo?: string;
       }>('scan_result', (event) => {
         callback(event.payload);
       });

@@ -373,14 +373,17 @@ pub async fn start_scan(
     targets: Vec<String>,
     port: Option<u16>,
     probes: Option<u8>,
+    sni: Option<String>,
 ) -> Result<Vec<ScanResult>, String> {
     let p = probes.unwrap_or(1).clamp(1, 20);
     log::info!(
-        "IPC: start_scan requested for {} targets (probes={})",
+        "IPC: start_scan requested for {} targets (probes={}, sni={:?})",
         targets.len(),
-        p
+        p,
+        sni
     );
-    let results = IpScanner::scan_targets_with_options(app, targets, port.unwrap_or(443), p).await;
+    let results =
+        IpScanner::scan_targets_with_options(app, targets, port.unwrap_or(443), p, sni).await;
     Ok(results)
 }
 
@@ -390,7 +393,7 @@ pub async fn scan_ips(
     targets: Vec<String>,
     port: Option<u16>,
 ) -> Result<Vec<ScanResult>, String> {
-    start_scan(app, targets, port, Some(1)).await
+    start_scan(app, targets, port, Some(1), None).await
 }
 
 #[tauri::command]
