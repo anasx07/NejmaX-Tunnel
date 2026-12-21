@@ -62,6 +62,63 @@ const IAM_GOLDEN_SEEDS = [
   '188.114.99.20',
 ];
 
+const COLO_CITY_NAMES: Record<string, string> = {
+  // Morocco
+  CMN: 'Casablanca',
+  RAK: 'Marrakech',
+  TNG: 'Tangier',
+  RBA: 'Rabat',
+  // Europe (closest to Morocco & Oracle EU)
+  MRS: 'Marseille',
+  MAD: 'Madrid',
+  LIS: 'Lisbon',
+  BCN: 'Barcelona',
+  CDG: 'Paris',
+  LYS: 'Lyon',
+  BOD: 'Bordeaux',
+  TLS: 'Toulouse',
+  LHR: 'London',
+  MAN: 'Manchester',
+  AMS: 'Amsterdam',
+  FRA: 'Frankfurt',
+  MUC: 'Munich',
+  DUS: 'Düsseldorf',
+  BRU: 'Brussels',
+  ZRH: 'Zurich',
+  GVA: 'Geneva',
+  MXP: 'Milan',
+  FCO: 'Rome',
+  VIE: 'Vienna',
+  WAW: 'Warsaw',
+  PRG: 'Prague',
+  CPH: 'Copenhagen',
+  ARN: 'Stockholm',
+  OSL: 'Oslo',
+  DUB: 'Dublin',
+  // North America / Other common
+  IAD: 'Ashburn',
+  EWR: 'Newark',
+  JFK: 'New York',
+  MIA: 'Miami',
+  ATL: 'Atlanta',
+  ORD: 'Chicago',
+  DFW: 'Dallas',
+  LAX: 'Los Angeles',
+  SJC: 'San Jose',
+  YYZ: 'Toronto',
+  GRU: 'São Paulo',
+  DXB: 'Dubai',
+  IST: 'Istanbul',
+  CAI: 'Cairo',
+  SIN: 'Singapore',
+  HKG: 'Hong Kong',
+  NRT: 'Tokyo',
+};
+
+function formatColoLabel(colo: string): string {
+  return COLO_CITY_NAMES[colo] || colo;
+}
+
 const NEAR_EUROPE_MA_COLOS = new Set([
   'MRS',
   'MAD',
@@ -691,16 +748,16 @@ export const ScannerTab: React.FC = () => {
                       <span
                         title={
                           NEAR_EUROPE_MA_COLOS.has(res.colo)
-                            ? `Cloudflare PoP: ${res.colo} (Close to Morocco / Oracle EU)`
-                            : `Cloudflare PoP: ${res.colo} (Distant route)`
+                            ? `Cloudflare PoP: ${formatColoLabel(res.colo)} (${res.colo}) — Close to Morocco / Oracle EU`
+                            : `Cloudflare PoP: ${formatColoLabel(res.colo)} (${res.colo}) — Distant route`
                         }
-                        className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-semibold border ${
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-medium border ${
                           NEAR_EUROPE_MA_COLOS.has(res.colo)
                             ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25'
                             : 'bg-zinc-900 text-zinc-400 border-zinc-800'
                         }`}
                       >
-                        {res.colo}
+                        {formatColoLabel(res.colo)}
                       </span>
                     )}
                   </div>
