@@ -62,6 +62,7 @@ export interface ScanTargetResult {
   jitterMs?: number | null;
   lossPct?: number | null;
   samples?: number | null;
+  colo?: string | null;
   status: 'pending' | 'alive' | 'slow' | 'timeout' | 'blocked';
   operator?: 'IAM' | 'Orange' | 'Inwi' | 'Cloudflare' | 'Google';
 }

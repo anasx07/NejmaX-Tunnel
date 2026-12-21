@@ -37,6 +37,7 @@ const IAM_STAR6_SUBNETS: Array<[number, number, number]> = [
 ];
 
 const IAM_GOLDEN_SEEDS = [
+  '104.18.23.1',
   '104.18.37.127',
   '104.18.23.45',
   '104.18.32.10',
@@ -64,6 +65,19 @@ function generateIamStar6Ips(count = 30): string[] {
   }
   return Array.from(ips);
 }
+
+const NEAR_EUROPE_MA_COLOS = new Set([
+  'MRS', // Marseille (Oracle VPS region)
+  'MAD', // Madrid
+  'LIS', // Lisbon
+  'BCN', // Barcelona
+  'CMN', // Casablanca
+  'RAK', // Marrakech
+  'TNG', // Tangier
+  'CDG', // Paris
+  'LYS', // Lyon
+  'BOD', // Bordeaux
+]);
 
 const CF_ANYCAST_RANGES: Array<[number, number, number, number]> = [
   [104, 16, 31, 254],
@@ -204,6 +218,7 @@ export const ScannerTab: React.FC = () => {
           jitterMs: data.jitter_ms ?? null,
           lossPct: data.loss_pct ?? null,
           samples: data.samples ?? null,
+          colo: data.colo ?? null,
           status: data.status as ScanTargetResult['status'],
         };
         if (existingIdx >= 0) {
@@ -279,7 +294,7 @@ export const ScannerTab: React.FC = () => {
     );
 
     try {
-      await TauriBridge.startScan(lines, targetPort, probes);
+      await TauriBridge.startScan(lines, targetPort, probes, activeProfile?.sni);
       if (TauriBridge.checkIsTauri()) {
         setIsScanning(false);
         addLog('Scanner completed target sweep.', 'info');
@@ -541,6 +556,22 @@ export const ScannerTab: React.FC = () => {
                       <span className="text-zinc-600 text-[10px] ml-1.5 font-mono">
                         :{res.port}
                       </span>
+                      {res.colo && (
+                        <span
+                          title={
+                            NEAR_EUROPE_MA_COLOS.has(res.colo)
+                              ? `Cloudflare PoP: ${res.colo} (Close to Morocco / Oracle EU)`
+                              : `Cloudflare PoP: ${res.colo} (Distant route)`
+                          }
+                          className={`ml-2 inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-mono font-semibold border ${
+                            NEAR_EUROPE_MA_COLOS.has(res.colo)
+                              ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25'
+                              : 'bg-zinc-900 text-zinc-400 border-zinc-800'
+                          }`}
+                        >
+                          {res.colo}
+                        </span>
+                      )}
                     </div>
                   </div>
 
