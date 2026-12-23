@@ -6,6 +6,7 @@ use std::net::{TcpListener, TcpStream};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -22,6 +23,8 @@ const SERVICE_ADDR: &str = "127.0.0.1:47891";
 const IPC_TOKEN_PATH: &str = r"C:\ProgramData\NejmaX\ipc.token";
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 const RULE_PREFIX: &str = "NEJMAX_KILLSWITCH_";
+
+static KILL_SWITCH_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 fn init_ipc_token() -> String {
     use rand::RngCore;
@@ -165,11 +168,15 @@ fn uninstall_service() -> Result<(), String> {
 }
 
 fn service_main(_arguments: Vec<OsString>) {
-    let (tx, rx) = std::sync::mpsc::channel();
+    let (tx, rx) = std::sync::mpsc::channel::<bool>();
     let event_handler = move |control_event| -> ServiceControlHandlerResult {
         match control_event {
-            ServiceControl::Stop | ServiceControl::Shutdown => {
-                let _ = tx.send(());
+            ServiceControl::Stop => {
+                let _ = tx.send(false);
+                ServiceControlHandlerResult::NoError
+            }
+            ServiceControl::Shutdown => {
+                let _ = tx.send(true);
                 ServiceControlHandlerResult::NoError
             }
             ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
@@ -211,11 +218,14 @@ fn service_main(_arguments: Vec<OsString>) {
         }
     });
 
-    let _ = rx.recv();
+    let is_shutdown = rx.recv().unwrap_or(false);
 
-    // Cleanup on service stop
+    // Cleanup on service stop. Skip spawning netsh.exe during Windows Shutdown/Restart
+    // (or when Kill Switch was never enabled) to prevent the `netsh.exe - Application Error` popup.
     stop_child(&state);
-    let _ = disable_kill_switch();
+    if !is_shutdown && KILL_SWITCH_ACTIVE.load(Ordering::Relaxed) {
+        let _ = disable_kill_switch();
+    }
 
     let _ = status_handle.set_service_status(ServiceStatus {
         service_type: ServiceType::OWN_PROCESS,
@@ -289,6 +299,7 @@ fn find_core_bin(use_xray: bool, is_nejmax_core: bool) -> Option<PathBuf> {
 }
 
 fn disable_kill_switch() -> Result<(), String> {
+    KILL_SWITCH_ACTIVE.store(false, Ordering::Relaxed);
     let _ = Command::new("netsh")
         .args([
             "advfirewall",
@@ -316,6 +327,7 @@ fn disable_kill_switch() -> Result<(), String> {
 
 fn enable_kill_switch(server_ip: Option<&str>, server_port: Option<u16>) -> Result<(), String> {
     let _ = disable_kill_switch();
+    KILL_SWITCH_ACTIVE.store(true, Ordering::Relaxed);
     if let Some(ip) = server_ip {
         let port_str = server_port.unwrap_or(443).to_string();
         let _ = Command::new("netsh")
